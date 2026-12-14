@@ -3,6 +3,7 @@
 import argparse
 import csv
 import io
+import json
 import os
 import re
 from pathlib import Path
@@ -26,8 +27,9 @@ def check(browser, device, addresses, preview):
                 page.route(SITE + path, lambda route, file=file: route.fulfill(path=ASSETS / file))
         page.goto(SITE, wait_until="domcontentloaded")
         page.locator("#addresses").fill("\n".join(addresses))
-        print("Complete reCAPTCHA in the browser. The test will click Search.", flush=True)
-        page.wait_for_function("window.grecaptcha && grecaptcha.getResponse()", timeout=180_000)
+        if json.loads((ASSETS / "config.json").read_text())["captchaSiteKey"]:
+            print("Complete reCAPTCHA in the browser. The test will click Search.", flush=True)
+            page.wait_for_function("window.grecaptcha && grecaptcha.getResponse()", timeout=180_000)
         page.locator("#submit").click()
         page.locator("#joblink").wait_for(state="visible", timeout=60_000)
         run_url = page.locator("#joblink").get_attribute("href")
@@ -53,7 +55,7 @@ if __name__ == "__main__":
     parser.add_argument("--preview", action="store_true")
     args = parser.parse_args()
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=False, channel=os.getenv("ADDRESS_BROWSER_CHANNEL", "chrome"))
+        browser = p.chromium.launch(headless=not bool(json.loads((ASSETS / "config.json").read_text())["captchaSiteKey"]), channel=os.getenv("ADDRESS_BROWSER_CHANNEL", "chrome"))
         check(browser, {"viewport": {"width": 1280, "height": 900}}, LANDMARKS[:1], args.preview)
         check(browser, p.devices["Pixel 7"], LANDMARKS, args.preview)
         browser.close()

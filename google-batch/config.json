@@ -1,4 +1,5 @@
 {
   "gasUrl": "https://script.google.com/macros/s/AKfycbwXYP7uVvSj4fOwAaNWyRmxsMJDZjV8WN3KXsfYHu6Ekk7BWd_b6bBEZl6fbz5NoRlpug/exec",
-  "captchaSiteKey": ""
+  "captchaSiteKey": "",
+  "abuseProtection": "proof-of-work"
 }

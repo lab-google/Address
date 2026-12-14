@@ -25,6 +25,27 @@ function limit_(){
     p.setProperty('ADDRESS_RATE',JSON.stringify({day:day,daily:daily+1,minute:minute,count:count+1}));
   }finally{lock.releaseLock();}
 }
+function workTicket_(id,hash){
+  if(typeof hash!=='string'||!/^[a-f0-9]{64}$/.test(hash))throw Error('invalid_envelope');
+  const expiry=Date.now()+300000;
+  return {ok:true,expiry,signature:sign_('work:'+id+':'+hash+':'+expiry)};
+}
+function verifyWork_(d){
+  const {expiry,signature,nonce}=d.work||{};
+  if(!Number.isSafeInteger(expiry)||expiry<Date.now()||expiry>Date.now()+300000||
+     typeof signature!=='string'||!Number.isSafeInteger(nonce)||nonce<0)throw Error('invalid_work');
+  const hash=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,d.envelope)
+    .map(b=>('0'+(b&255).toString(16)).slice(-2)).join('');
+  if(signature!==sign_('work:'+d.job_id+':'+hash+':'+expiry))throw Error('invalid_work');
+  const digest=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,signature+':'+nonce);
+  if(digest[0]!==0||digest[1]!==0||(digest[2]&128)!==0)throw Error('invalid_work');
+  const cache=CacheService.getScriptCache(),lock=LockService.getScriptLock();
+  if(!lock.tryLock(3000))throw Error('busy');
+  try{
+    if(cache.get('work:'+signature))throw Error('invalid_work');
+    cache.put('work:'+signature,'1',360);
+  }finally{lock.releaseLock();}
+}
 // A stateless signed receipt prevents anonymous artifact-proxy abuse.
 function sign_(value){
   const secret=PropertiesService.getScriptProperties().getProperty('ADDRESS_GITHUB_TOKEN');
@@ -48,7 +69,9 @@ function submit_(d){
   if(typeof d.envelope!=='string'||d.envelope.length>60000)throw Error('invalid_envelope');
   const e=JSON.parse(d.envelope),b=/^[A-Za-z0-9+/]+={0,2}$/;
   if(!e||Object.keys(e).sort().join(',')!=='data,iv,key'||!['data','iv','key'].every(k=>typeof e[k]==='string'&&b.test(e[k]))||e.iv.length!==16||e.key.length<300||e.key.length>700||e.data.length<24)throw Error('invalid_envelope');
-  captcha_(d.captcha);limit_();
+  if(PropertiesService.getScriptProperties().getProperty('ADDRESS_CAPTCHA_SECRET'))captcha_(d.captcha);
+  else verifyWork_(d);
+  limit_();
   const preview=PropertiesService.getScriptProperties().getProperty('ADDRESS_PREVIEW')==='true';
   const r=gh_('/actions/workflows/'+WF+'/dispatches','post',{ref:preview?'address-gas-direct':'main',inputs:{job_id:d.job_id,envelope:d.envelope}});
   const s=r.getResponseCode();if(s!==200)throw Error('dispatch_failed_'+s);
@@ -84,6 +107,7 @@ function doPost(e){
   try{
     const body=e&&e.postData&&e.postData.contents;if(typeof body!=='string'||body.length>70000)throw Error('invalid_request');
     const d=JSON.parse(body);if(!d||!UUID.test(d.job_id||''))throw Error('invalid_id');
+    if(d.action==='challenge')return out_(workTicket_(d.job_id,d.hash));
     if(d.action==='submit')return out_(submit_(d));if(d.action==='result')return out_(result_(d));throw Error('invalid_action');
   }catch(e){const m=String(e.message||'');return out_({ok:false,error:/^(invalid_[a-z]+|not_configured|captcha_required|captcha_invalid|busy|rate_limit|dispatch_failed_\d+|run_unavailable|artifact_unavailable|result_unavailable|result_too_large|download_failed|result_missing)$/.test(m)?m:'request_failed'});}
 }

@@ -10,8 +10,8 @@ textarea{width:100%;min-height:180px;resize:vertical;border:1px solid #aaa;borde
 <section><h2>01　地址查詢</h2><form id="form"><label for="addresses">地址</label><textarea id="addresses" required placeholder="請輸入地址，每行一筆&#10;例如：臺北市信義區市府路1號" spellcheck="false"></textarea><div class="statusbar"><span class="muted">支援全球地址；本次最多 1,000 筆。</span><span id="count">0 筆</span></div><p class="muted">地址會在瀏覽器以公鑰加密後送出，只有 GitHub Actions 工作機可解密並向 Google 查詢，免登入、免填權杖。無法確認的結果保留空白。請勿輸入無權處理的個人資料。</p><div id="captcha" style="margin:12px 0"></div><div class="actions"><button id="submit" disabled>查詢</button><button class="secondary" id="clear" type="button">清空</button></div></form><progress id="progress" max="1" value="0" hidden></progress><p id="status" role="status" aria-live="polite"></p><p id="run" hidden><a id="joblink" target="_blank" rel="noopener noreferrer">查看 GitHub Actions 執行紀錄</a></p></section>
 <section id="results" hidden><div class="statusbar"><h2>02　查詢結果</h2><button id="csv" type="button" disabled>下載 CSV</button></div><p id="summary" role="status"></p><div class="table"><table><thead><tr><th>地址</th><th>正規化後地址</th><th>緯度</th><th>經度</th></tr></thead><tbody id="rows"></tbody></table></div></section><section class="foot"><h2>資料與隱私</h2><p>此站使用 GitHub Pages、Actions 及 GAS 即時觸發。GAS 不保存查詢資料。公開 Run 僅傳入加密資料，結果以加密 Artifact 保留一天，解密金鑰保留於本瀏覽器工作階段。Google 非官方查詢可能失敗或限制使用；不保證地址或座標準確性。</p><p>工作流程：分配 → 最多 15 台分片查詢 → 彙整。單筆只啟動一台查詢工作機。</p></section></main><script>
 const $=id=>document.getElementById(id),fields=['地址','正規化後地址','緯度','經度'],repo='lab-google/Address',configUrl='./config.json',enc=new TextEncoder(),dec=new TextDecoder();
-let rows=[],job=null,timer=null,polling=false,config=null,captchaId=null;
-async function relay(payload){if(!config?.gasUrl)throw Error('管理者尚未設定 GAS 查詢入口');const r=await fetch(config.gasUrl,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(payload),credentials:'omit',redirect:'follow',cache:'no-store'});if(!r.ok)throw Error('查詢入口 HTTP '+r.status);const d=await r.json();if(!d.ok)throw Error(({rate_limit:'今日查詢額度已用完或查詢過於頻繁',captcha_required:'請完成驗證',captcha_invalid:'驗證已失效，請重試',not_configured:'管理者尚未設定查詢服務',result_unavailable:'結果已過期或未產出',invalid_receipt:'查詢憑證已過期或失效'})[d.error]||d.error||'查詢入口失敗');return d;}
+let rows=[],job=null,timer=null,polling=false,config=null,captchaId=null,ready=false;
+async function relay(payload){if(!config?.gasUrl)throw Error('管理者尚未設定 GAS 查詢入口');const r=await fetch(config.gasUrl,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(payload),credentials:'omit',redirect:'follow',cache:'no-store'});if(!r.ok)throw Error('查詢入口 HTTP '+r.status);const d=await r.json();if(!d.ok)throw Error(({rate_limit:'今日查詢額度已用完或查詢過於頻繁',captcha_required:'請完成驗證',captcha_invalid:'驗證已失效，請重試',invalid_work:'防濫用驗證已失效，請重試',not_configured:'管理者尚未設定查詢服務',result_unavailable:'結果已過期或未產出',invalid_receipt:'查詢憑證已過期或失效'})[d.error]||d.error||'查詢入口失敗');return d;}
 async function init(){
   try{
     config=await (await fetch(configUrl,{cache:'no-store'})).json();
@@ -19,7 +19,12 @@ async function init(){
     try{job=JSON.parse(sessionStorage.getItem('addressJob')||'null')}catch{sessionStorage.removeItem('addressJob')}
     if(job?.receipt&&job.run){busy(true);poll()}
     else{job=null;sessionStorage.removeItem('addressJob')}
-    if(!config.captchaSiteKey)throw Error('查詢服務尚未完成設定');
+    if(!config.captchaSiteKey){
+      if(config.abuseProtection!=='proof-of-work')throw Error('查詢服務尚未完成設定');
+      ready=true;
+      if(!job||job.done)$('submit').disabled=false;
+      return;
+    }
     await new Promise((resolve,reject)=>{
       const script=document.createElement('script'),timeout=setTimeout(()=>reject(Error('人機驗證載入逾時，請重新整理後再試')),15000);
       window.addressCaptchaReady=()=>{clearTimeout(timeout);resolve()};
@@ -29,6 +34,7 @@ async function init(){
       document.head.append(script);
     });
     captchaId=grecaptcha.render('captcha',{sitekey:config.captchaSiteKey});
+    ready=true;
     if(!job||job.done)$('submit').disabled=false;
   }catch(e){if(!job)status(e.message||'查詢服務尚未完成設定',true)}
 }
@@ -38,8 +44,25 @@ const unb64=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
 const pack=async data=>new Uint8Array(await new Response(new Blob([enc.encode(JSON.stringify(data))]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
 const unpack=async bytes=>JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
 const aad=id=>enc.encode('address-batch:'+id);
+const sha=async value=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(value)));
+async function submissionProof(id,envelope){
+  if(captchaId!==null){
+    const captcha=grecaptcha.getResponse(captchaId);
+    if(!captcha)throw Error('請完成驗證');
+    return {captcha};
+  }
+  status('正在進行防濫用驗證…');
+  const hash=Array.from(await sha(envelope),b=>b.toString(16).padStart(2,'0')).join('');
+  const {expiry,signature}=await relay({action:'challenge',job_id:id,hash});
+  for(let start=0;Date.now()<expiry;start+=128){
+    const batch=await Promise.all(Array.from({length:128},(_,i)=>sha(signature+':'+(start+i))));
+    const match=batch.findIndex(d=>d[0]===0&&d[1]===0&&(d[2]&128)===0);
+    if(match!==-1)return {work:{expiry,signature,nonce:start+match}};
+  }
+  throw Error('防濫用驗證逾時，請重試。');
+}
 function status(s,error=false){$('status').textContent=s;$('status').classList.toggle('danger',error)}
-function busy(b){$('submit').disabled=b||captchaId===null;$('clear').disabled=b;$('addresses').readOnly=b}
+function busy(b){$('submit').disabled=b||!ready;$('clear').disabled=b;$('addresses').readOnly=b}
 function render(data){rows=data;$('rows').replaceChildren();const f=document.createDocumentFragment();for(const r of rows){const tr=document.createElement('tr');for(const x of r){const td=document.createElement('td');td.textContent=x??'';tr.append(td)}f.append(tr)}$('rows').append(f);$('results').hidden=false;$('csv').disabled=!rows.length}
 $('addresses').addEventListener('input',()=>{$('count').textContent=addresses().length+' 筆'});
 function schedule(ms=10000){clearTimeout(timer);timer=setTimeout(poll,ms)}
@@ -77,8 +100,8 @@ try{const p=await fetch('./public-key.json',{cache:'no-store'});if(!p.ok)throw E
 const rsa=await crypto.subtle.importKey('spki',unb64(pub.spki),{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']),key=crypto.getRandomValues(new Uint8Array(32)),iv=crypto.getRandomValues(new Uint8Array(12)),id=crypto.randomUUID(),aes=await crypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt']);
 const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(id)},aes,await pack({id,addresses:list}));const wrapped=await crypto.subtle.encrypt({name:'RSA-OAEP'},rsa,key);
 const envelope=JSON.stringify({iv:b64(iv),key:b64(wrapped),data:b64(data)});if(envelope.length>60000)throw Error('加密後資料超過 GitHub 輸入上限，請分批貼上。');
-const captcha=grecaptcha.getResponse(captchaId);if(!captcha)throw Error('請完成驗證');
-const d=await relay({action:'submit',job_id:id,envelope,captcha});
+const proof=await submissionProof(id,envelope);
+const d=await relay({action:'submit',job_id:id,envelope,...proof});
 job={id,key:b64(key),total:list.length,started:Date.now(),receipt:d.receipt,run:d.run_id};
 save();
 await poll();}catch(e){job=null;sessionStorage.removeItem('addressJob');busy(false);status(e.message,true)}finally{if(captchaId!==null)grecaptcha.reset(captchaId)}});

@@ -106,7 +106,7 @@ jobs:
           node --input-type=module -e 'import * as X from "./_site/vendor/xlsx.mjs"; if (typeof X.utils?.book_new !== "function" || typeof X.read !== "function") throw Error("Invalid Excel module"); const w=X.utils.book_new(); X.utils.book_append_sheet(w,X.utils.aoa_to_sheet([["地址"]]),"地址"); const b=X.write(w,{type:"array",bookType:"xlsx"}); const r=X.read(b,{type:"array"}); if(r.Sheets["地址"].A1.v!=="地址") throw Error("Excel roundtrip failed"); console.log("EXCEL_MODULE_VERIFIED",X.version)'
       - name: 加入獨立 Google 地址批次頁面
         run: |
-          python -c 'import json; c = json.load(open("google-batch/config.json")); assert c["gasUrl"] and c["captchaSiteKey"], "Google batch deployment is not configured"'
+          python -c 'import json; c = json.load(open("google-batch/config.json")); assert c["gasUrl"] and (c["captchaSiteKey"] or c.get("abuseProtection") == "proof-of-work"), "Google batch deployment is not configured"'
           mkdir -p _site/google-batch
           cp google-batch/index.html google-batch/config.json google-batch/public-key.json _site/google-batch/
       - name: 保存真實資料網站建置產物
