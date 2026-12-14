@@ -1,0 +1,38 @@
+name: Isolated public address candidate evidence
+on:
+  push:
+    branches: [test/google-batch-1000-20261214]
+    paths: ['.github/workflows/google-candidate-evidence.yml']
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Capture exact returned candidates for previously rejected public addresses
+        run: |
+          cd google-batch
+          python -u - <<'PY'
+          import json,time
+          from google_address import lookup,taiwan_components,Blocked
+          addresses=[
+            '南投縣仁愛鄉定遠新村26-1號(清境商場)',
+            '澎湖縣馬公市石泉里石泉5之6號1樓',
+            '新竹市東區科學園區園區力行六路8號',
+            '基隆市仁愛區仁二路230號4、5樓',
+            '屏東縣屏東市和平路442-1號',
+            '高雄市三民區鼎新路199巷15號',
+            '台中市北區五權路316號',
+            '新竹市東區龍山里光復路一段448-1號',
+          ]
+          for i,a in enumerate(addresses):
+              try:
+                  row,status,candidates=lookup(a)
+              except Blocked as e:
+                  print('STOP',str(e),flush=True)
+                  break
+              print('CANDIDATE_EVIDENCE',json.dumps({'input':a,'query':taiwan_components(a)[0],'status':status,'candidates':candidates,'output':row},ensure_ascii=False),flush=True)
+              if i+1<len(addresses):time.sleep(2)
+          PY
