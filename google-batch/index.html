@@ -18,6 +18,7 @@ async function init(){
     if(!/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(config.gasUrl))throw Error('查詢服務尚未完成設定');
     try{job=JSON.parse(sessionStorage.getItem('addressJob')||'null')}catch{sessionStorage.removeItem('addressJob')}
     if(job?.receipt&&job.run){busy(true);poll()}
+    else{job=null;sessionStorage.removeItem('addressJob')}
     if(!config.captchaSiteKey)throw Error('查詢服務尚未完成設定');
     await new Promise((resolve,reject)=>{
       const script=document.createElement('script'),timeout=setTimeout(()=>reject(Error('人機驗證載入逾時，請重新整理後再試')),15000);
@@ -76,8 +77,10 @@ try{const p=await fetch('./public-key.json',{cache:'no-store'});if(!p.ok)throw E
 const rsa=await crypto.subtle.importKey('spki',unb64(pub.spki),{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']),key=crypto.getRandomValues(new Uint8Array(32)),iv=crypto.getRandomValues(new Uint8Array(12)),id=crypto.randomUUID(),aes=await crypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt']);
 const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(id)},aes,await pack({id,addresses:list}));const wrapped=await crypto.subtle.encrypt({name:'RSA-OAEP'},rsa,key);
 const envelope=JSON.stringify({iv:b64(iv),key:b64(wrapped),data:b64(data)});if(envelope.length>60000)throw Error('加密後資料超過 GitHub 輸入上限，請分批貼上。');
-job={id,key:b64(key),total:list.length,started:Date.now()};save();
-const captcha=grecaptcha.getResponse(captchaId);if(!captcha)throw Error('請完成驗證');const d=await relay({action:'submit',job_id:id,envelope,captcha});job.receipt=d.receipt;if(d.run_id)job.run=d.run_id;save();
+const captcha=grecaptcha.getResponse(captchaId);if(!captcha)throw Error('請完成驗證');
+const d=await relay({action:'submit',job_id:id,envelope,captcha});
+job={id,key:b64(key),total:list.length,started:Date.now(),receipt:d.receipt,run:d.run_id};
+save();
 await poll();}catch(e){job=null;sessionStorage.removeItem('addressJob');busy(false);status(e.message,true)}finally{if(captchaId!==null)grecaptcha.reset(captchaId)}});
 $('clear').addEventListener('click',()=>{$('addresses').value='';$('count').textContent='0 筆';$('results').hidden=true;$('progress').hidden=true;$('run').hidden=true;status('');job=null;sessionStorage.removeItem('addressJob');clearTimeout(timer)});
 function csvCell(x){let s=String(x??'');if(typeof x==='string'&&/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
