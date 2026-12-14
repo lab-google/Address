@@ -1,0 +1,20 @@
+name: Google Batch Dirty Address Browser Smoke
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/google-batch-dirty-live.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install playwright cryptography
+      - run: python -m playwright install --with-deps chromium
+      - name: Test current static page and live relay with public address variants
+        env:
+          ADDRESS_BROWSER_CHANNEL: chromium
+        run: python -u google-batch/test_live_page.py --preview --dirty-only
