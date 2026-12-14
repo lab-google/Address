@@ -1,0 +1,67 @@
+name: Isolated Google batch 1000 live website test
+on:
+  push:
+    branches: [test/google-batch-1000-20261214]
+    paths: ['.github/workflows/google-batch-1000-live.yml']
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install openpyxl playwright
+      - run: python -m playwright install --with-deps chromium
+      - name: Submit the frozen 1000 public business addresses to the deployed website
+        run: |
+          python -u - <<'PY'
+          import csv, gzip, io, json, re, time
+          from collections import Counter
+          from openpyxl import load_workbook
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          book=load_workbook('tests/fixtures/real-address-1000.xlsx',read_only=True)
+          raw=[str(r[0]) for r in list(book.active.values)[1:]]
+          assert len(raw)==1000
+          addresses=[re.sub(r'\r\n|\r|\n',' ',a).strip() for a in raw]
+          assert all(addresses) and max(map(len,addresses))<=300
+          gz=len(gzip.compress(json.dumps({'id':'0'*36,'addresses':addresses},ensure_ascii=False,separators=(',',':')).encode()))
+          print('INPUT',json.dumps({'count':len(addresses),'whitespace_adjusted':sum(a!=b for a,b in zip(raw,addresses)),'gzip_bytes':gz,'estimated_envelope_chars':4*((gz+18)//3)+600}),flush=True)
+          t=time.monotonic()
+          with sync_playwright() as p:
+              browser=p.chromium.launch(headless=True)
+              context=browser.new_context(accept_downloads=True)
+              page=context.new_page()
+              page.goto('https://lab-google.github.io/Address/google-batch/',wait_until='domcontentloaded',timeout=90000)
+              page.locator('#addresses').fill('\n'.join(addresses))
+              assert page.locator('#count').inner_text().strip().replace(',','').startswith('1000')
+              page.locator('#submit').click(timeout=90000)
+              end=time.monotonic()+48*60
+              last=''
+              while time.monotonic()<end:
+                  if page.locator('#results').is_visible():
+                      break
+                  status=page.locator('#status').inner_text()
+                  if status!=last:
+                      print('STATUS',status,flush=True)
+                      last=status
+                  if not page.locator('#submit').is_disabled() and not page.evaluate("JSON.parse(sessionStorage.getItem('addressJob') || 'null')?.run"):
+                      raise RuntimeError('Submission failed: '+status)
+                  page.wait_for_timeout(10000)
+              else:
+                  raise RuntimeError('No result before timeout')
+              with page.expect_download(timeout=30000) as d:
+                  page.locator('#csv').click()
+              rows=list(csv.reader(io.StringIO(d.value.path().read_text(encoding='utf-8-sig'),newline='')))
+              assert rows[0]==['地址','正規化後地址','緯度','經度']
+              result=rows[1:]
+              assert len(result)==1000 and [r[0] for r in result]==addresses
+              def coords(r):
+                  try: return 21<=float(r[2])<=27 and 118<=float(r[3])<=124
+                  except (ValueError,IndexError): return False
+              report={'total':len(result),'normalized_nonempty':sum(bool(r[1]) for r in result),'text_changed':sum(bool(r[1]) and r[1]!=r[0] for r in result),'with_coordinates':sum(bool(r[2] and r[3]) for r in result),'coordinates_in_taiwan_bounds':sum(coords(r) for r in result),'without_coordinates':sum(not(r[2] and r[3]) for r in result),'worker_log_entries':page.locator('#worker-logs div').count(),'ui_summary':page.locator('#summary').inner_text(),'seconds':round(time.monotonic()-t,1),'accuracy':'Not independently verified'}
+              print('GOOGLE_BATCH_1000_RESULT',json.dumps(report,ensure_ascii=False),flush=True)
+              context.close()
+              browser.close()
+          PY
