@@ -47,9 +47,56 @@ def parse(raw):
     visit(data)
     return list(found.values())
 
+# Only convert numeric address components, never arbitrary street-name characters.
+_TW_PREFIX = re.compile(r"^(?:(?:台灣|臺灣)\s*)?(?:\d{3,6}\s*)?[\u4e00-\u9fff]{2,3}[縣市]")
+_NUMBER = r"[0-9零〇一二兩三四五六七八九十百千]+"
+_CJK_DIGITS = dict(zip("零〇一二兩三四五六七八九", [0,0,1,2,2,3,4,5,6,7,8,9]))
+def number_text(value):
+    if value.isascii() and value.isdigit():
+        return value
+    if all(c.isdigit() or c in _CJK_DIGITS for c in value):
+        return "".join(str(_CJK_DIGITS[c]) if c in _CJK_DIGITS else c for c in value)
+    if not all(c in _CJK_DIGITS or c in "十百千" for c in value):
+        return value
+    total=0
+    pending=None
+    last_unit=10000
+    for c in value:
+        if c in _CJK_DIGITS:
+            if pending not in (None,0):
+                return value
+            pending=_CJK_DIGITS[c]
+        else:
+            unit={"十":10,"百":100,"千":1000}[c]
+            if unit>=last_unit:
+                return value
+            total+=(1 if pending is None else pending)*unit
+            pending=None
+            last_unit=unit
+    return str(total+(pending or 0))
+
+def taiwan_components(address):
+    text=unicodedata.normalize("NFKC",address).strip()
+    if not _TW_PREFIX.match(text):
+        return text,""
+    # Parse floors only after a complete numbered doorway. Keep the floor as
+    # user-provided text; map coordinates establish the door, not the floor.
+    m=re.fullmatch(r"(.+?號(?:之"+_NUMBER+r")?)\s*(地下|B)?\s*("+_NUMBER+r")\s*(?:樓|[fF])(?:\s*之\s*("+_NUMBER+r"))?",text)
+    floor=""
+    if m:
+        text=m[1]
+        floor=("地下" if m[2] else "")+number_text(m[3])+"樓"+("之"+number_text(m[4]) if m[4] else "")
+    text=re.sub(r"("+_NUMBER+r")(?=[段巷弄號])",lambda m:number_text(m[1]),text)
+    text=re.sub(r"(?<=號之)("+_NUMBER+r")$",lambda m:number_text(m[1]),text)
+    # Normalize explicitly written subnumber before or after the door marker.
+    text=re.sub(r"("+_NUMBER+r")之("+_NUMBER+r")號$",lambda m:number_text(m[1])+"號之"+number_text(m[2]),text)
+    return text,floor
+
+
 def choose(query, candidates):
     # Compare without postal prefix and trailing country name. No fuzzy promotion.
     def key(s):
+        s,_=taiwan_components(s)
         s=normalize(s)
         s=re.sub(r"^(?:\d{6}|\d{5}|\d{3})(?=[\u4e00-\u9fff])","",s)
         s=re.sub(r"(?:taiwanroc|taiwan|台灣)$","",s)
@@ -79,7 +126,8 @@ def lookup(address, lang="zh-TW", region=None):
     row=[address,None,None,None]
     if not address.strip():
         return row,"empty",[]
-    query=" ".join(unicodedata.normalize("NFKC",address).split())
+    base,floor=taiwan_components(address)
+    query=" ".join(base.split())
     if not query or any(unicodedata.category(c)=="Cc" for c in query):
         return row,"invalid_input",[]
     params={"tbm":"map","hl":lang,"q":query}
@@ -108,9 +156,15 @@ def lookup(address, lang="zh-TW", region=None):
         candidates=parse(raw)
     except (ValueError,RecursionError):
         raise Blocked("Unexpected response; stop rather than retry")
-    match,status=choose(address,candidates)
+    match,status=choose(base,candidates)
     if match:
-        row[1:]=match
+        if floor:
+            # Match the exact numbered building before appending the supplied floor.
+            # Do not claim the map provider verified a particular unit or floor.
+            normalized,_=taiwan_components(match[0])
+            row[1:]=[normalized+floor,match[1],match[2]]
+        else:
+            row[1:]=match
     return row,status,candidates
 
 def read_rows(path):
