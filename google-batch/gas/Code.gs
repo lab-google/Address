@@ -25,6 +25,25 @@ function limit_(){
     p.setProperty('ADDRESS_RATE',JSON.stringify({day:day,daily:daily+1,minute:minute,count:count+1}));
   }finally{lock.releaseLock();}
 }
+// A stateless signed receipt prevents anonymous artifact-proxy abuse.
+function sign_(value){
+  const secret=PropertiesService.getScriptProperties().getProperty('ADDRESS_GITHUB_TOKEN');
+  if(!secret)throw Error('not_configured');
+  const key=Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,'address-receipt-v1:'+secret));
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(value,key)).replace(/=+$/,'');
+}
+function receipt_(id){
+  const expiry=String(Date.now()+86400000);
+  return expiry+'.'+sign_(id+':'+expiry);
+}
+function verifyReceipt_(id,receipt){
+  if(typeof receipt!=='string'||!/^\d{13}\.[A-Za-z0-9_-]{43}$/.test(receipt))throw Error('invalid_receipt');
+  const [expiry,signature]=receipt.split('.');
+  if(Number(expiry)<Date.now())throw Error('invalid_receipt');
+  const expected=sign_(id+':'+expiry);let mismatch=0;
+  for(let i=0;i<expected.length;i++)mismatch|=expected.charCodeAt(i)^signature.charCodeAt(i);
+  if(mismatch!==0)throw Error('invalid_receipt');
+}
 function submit_(d){
   if(typeof d.envelope!=='string'||d.envelope.length>60000)throw Error('invalid_envelope');
   const e=JSON.parse(d.envelope),b=/^[A-Za-z0-9+/]+={0,2}$/;
@@ -33,9 +52,10 @@ function submit_(d){
   const r=gh_('/actions/workflows/'+WF+'/dispatches','post',{ref:'main',inputs:{job_id:d.job_id,envelope:d.envelope}});
   const s=r.getResponseCode();if(![200,201,204].includes(s))throw Error('dispatch_failed_'+s);
   let id=null;try{const v=JSON.parse(r.getContentText());id=v.workflow_run_id||v.id||null;}catch(_){}
-  return {ok:true,run_id:id};
+  return {ok:true,run_id:id,receipt:receipt_(d.job_id)};
 }
 function result_(d){
+  verifyReceipt_(d.job_id,d.receipt);
   if(!/^\d{1,20}$/.test(String(d.run_id)))throw Error('invalid_run');
   const rr=gh_('/actions/runs/'+d.run_id);if(rr.getResponseCode()!==200)throw Error('run_unavailable');
   const r=JSON.parse(rr.getContentText());

@@ -32,7 +32,7 @@ async function poll(){if(!job||polling)return;polling=true;try{
   if(job.run){$('joblink').href='https://github.com/'+repo+'/actions/runs/'+job.run;$('run').hidden=false;
     const r=await gh('/actions/runs/'+job.run);let complete=false;if(r.ok){const info=await r.json();complete=info.status==='completed'}
     if(complete||job.done){
-      const response=await relay({action:'result',job_id:job.id,run_id:job.run});
+      const response=await relay({action:'result',job_id:job.id,run_id:job.run,receipt:job.receipt});
       if(response.result){const envelope=response.result,key=await crypto.subtle.importKey('raw',unb64(job.key),'AES-GCM',false,['decrypt']);const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(envelope.iv),additionalData:aad(job.id)},key,unb64(envelope.data));const d=await unpack(plain);
         if(d.id!==job.id||d.rows.length!==job.total)throw Error('結果筆數不符');
         render(d.rows);$('progress').hidden=false;$('progress').max=d.total;$('progress').value=d.finished;$('summary').textContent='共 '+d.total+' 筆，成功輸出 '+d.matched+' 筆，未確認 '+(d.total-d.matched)+' 筆。';status(d.finished===d.total&&!d.stop?'查詢已完成':'查詢結束，部分結果未完成。',d.finished!==d.total||d.stop);busy(false);job.done=true;save();return;
@@ -49,7 +49,7 @@ const rsa=await crypto.subtle.importKey('spki',unb64(pub.spki),{name:'RSA-OAEP',
 const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(id)},aes,await pack({id,addresses:list}));const wrapped=await crypto.subtle.encrypt({name:'RSA-OAEP'},rsa,key);
 const envelope=JSON.stringify({iv:b64(iv),key:b64(wrapped),data:b64(data)});if(envelope.length>60000)throw Error('加密後資料超過 GitHub 輸入上限，請分批貼上。');
 job={id,key:b64(key),total:list.length,started:Date.now()};save();
-const captcha=grecaptcha.getResponse();if(!captcha)throw Error('請完成驗證');const d=await relay({action:'submit',job_id:id,envelope,captcha});if(d.run_id){job.run=d.run_id;save()}
+const captcha=grecaptcha.getResponse();if(!captcha)throw Error('請完成驗證');const d=await relay({action:'submit',job_id:id,envelope,captcha});job.receipt=d.receipt;if(d.run_id)job.run=d.run_id;save();
 await poll();}catch(e){job=null;sessionStorage.removeItem('addressJob');busy(false);status(e.message,true)}finally{if(window.grecaptcha)grecaptcha.reset()}});
 $('clear').addEventListener('click',()=>{$('addresses').value='';$('count').textContent='0 筆';$('results').hidden=true;$('progress').hidden=true;$('run').hidden=true;status('');job=null;sessionStorage.removeItem('addressJob');clearTimeout(timer)});
 function csvCell(x){let s=String(x??'');if(typeof x==='string'&&/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
