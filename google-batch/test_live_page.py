@@ -22,9 +22,11 @@ def check(browser, device, addresses, preview):
         if preview:
             # Serve this checkout's static assets at the real reCAPTCHA origin.
             # All GAS, reCAPTCHA and GitHub traffic goes to the live services.
-            for path, file in {"": "index.html", "config.json": "config.json",
-                               "public-key.json": "public-key.json"}.items():
-                page.route(SITE + path, lambda route, file=file: route.fulfill(path=ASSETS / file))
+            assets = {"": "index.html", "config.json": "config.json",
+                      "public-key.json": "public-key.json"}
+            for path in assets:
+                page.route(SITE + path, lambda route: route.fulfill(
+                    path=ASSETS / assets[route.request.url.removeprefix(SITE)]))
         page.goto(SITE, wait_until="domcontentloaded")
         page.locator("#addresses").fill("\n".join(addresses))
         if json.loads((ASSETS / "config.json").read_text())["captchaSiteKey"]:
