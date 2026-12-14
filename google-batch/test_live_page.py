@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 SITE = "https://lab-google.github.io/Address/google-batch/"
 ASSETS = Path(__file__).resolve().parent
-LANDMARKS = ("臺北市信義區信義路五段7號", "臺北市信義區市府路1號")
+LANDMARKS = ("臺北市信義區信義路五段7號", "臺北市中正區忠孝西路一段49號")
 HEADERS = ["地址", "正規化後地址", "緯度", "經度"]
 
 
@@ -55,9 +55,11 @@ def check(browser, device, addresses, preview):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview", action="store_true")
+    parser.add_argument("--mobile-only", action="store_true")
     args = parser.parse_args()
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=not bool(json.loads((ASSETS / "config.json").read_text())["captchaSiteKey"]), channel=os.getenv("ADDRESS_BROWSER_CHANNEL", "chrome"))
-        check(browser, {"viewport": {"width": 1280, "height": 900}}, LANDMARKS[:1], args.preview)
+        if not args.mobile_only:
+            check(browser, {"viewport": {"width": 1280, "height": 900}}, LANDMARKS[:1], args.preview)
         check(browser, p.devices["Pixel 7"], LANDMARKS, args.preview)
         browser.close()
