@@ -62,6 +62,26 @@ jobs:
                   except (ValueError,IndexError): return False
               report={'total':len(result),'normalized_nonempty':sum(bool(r[1]) for r in result),'text_changed':sum(bool(r[1]) and r[1]!=r[0] for r in result),'with_coordinates':sum(bool(r[2] and r[3]) for r in result),'coordinates_in_taiwan_bounds':sum(coords(r) for r in result),'without_coordinates':sum(not(r[2] and r[3]) for r in result),'worker_log_entries':page.locator('#worker-logs div').count(),'ui_summary':page.locator('#summary').inner_text(),'seconds':round(time.monotonic()-t,1),'accuracy':'Not independently verified'}
               print('GOOGLE_BATCH_1000_RESULT',json.dumps(report,ensure_ascii=False),flush=True)
+              notes=page.locator('#rows tr').evaluate_all("""rs => rs.map(r => r.querySelector('.row-note')?.textContent || '')""")
+              assert len(notes)==1000
+              Path('test-evidence').mkdir(exist_ok=True)
+              with open('test-evidence/all-1000.csv','w',encoding='utf-8-sig',newline='') as f:
+                  w=csv.writer(f); w.writerow(['編號',*rows[0],'查詢診斷']); w.writerows([[i+1,*row,notes[i]] for i,row in enumerate(result)])
+              failures=[[i+1,*row,notes[i]] for i,row in enumerate(result) if not(row[2] and row[3])]
+              with open('test-evidence/failed-addresses.csv','w',encoding='utf-8-sig',newline='') as f:
+                  w=csv.writer(f); w.writerow(['編號',*rows[0],'查詢診斷']); w.writerows(failures)
+              groups={}
+              for x in failures:
+                  groups.setdefault(x[-1],[]).append(x)
+              for reason,items in groups.items():
+                  print('FAILURE_GROUP',json.dumps({'reason':reason,'count':len(items),'examples':items[:8]},ensure_ascii=False),flush=True)
               context.close()
               browser.close()
           PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: public-fixture-address-diagnostics
+          path: test-evidence/
+          retention-days: 14
+          if-no-files-found: warn
