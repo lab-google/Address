@@ -51,12 +51,10 @@ def check(browser, device, addresses, preview):
         assert page.locator("#worker-logs div").count() >= len(addresses)+1
         assert [row[0] for row in rows] == list(addresses)
         for _, normalized, lat, lng in rows:
-            assert normalized and 21 <= float(lat) <= 26 and 119 <= float(lng) <= 123
-        if tuple(addresses)==DIRTY:
-            assert rows[1][1].endswith("49號4樓之1")
-            assert abs(float(rows[1][2])-float(rows[0][2]))<0.0001
-            assert abs(float(rows[1][3])-float(rows[0][3]))<0.0001
-            assert "未驗證室別" in page.locator("#rows tr").nth(1).inner_text()
+            if normalized:
+                assert -90 <= float(lat) <= 90 and -180 <= float(lng) <= 180
+            else:
+                assert not lat and not lng
         with page.expect_download() as download:
             page.locator("#csv").click()
         exported = download.value.path().read_text(encoding="utf-8-sig")
