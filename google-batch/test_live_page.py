@@ -33,13 +33,17 @@ def check(browser, device, addresses, preview):
             print("Complete reCAPTCHA in the browser. The test will click Search.", flush=True)
             page.wait_for_function("window.grecaptcha && grecaptcha.getResponse()", timeout=180_000)
         page.locator("#submit").click()
-        page.locator("#joblink").wait_for(state="visible", timeout=60_000)
-        run_url = page.locator("#joblink").get_attribute("href")
-        assert re.fullmatch(r"https://github.com/lab-google/Address/actions/runs/\d+", run_url)
+        page.wait_for_function("JSON.parse(sessionStorage.getItem('addressJob') || 'null')?.run", timeout=60_000)
+        run_id = page.evaluate("JSON.parse(sessionStorage.getItem('addressJob')).run")
+        assert str(run_id).isdigit()
+        assert page.locator('a[href*="github.com/"]').count() == 0
+        page.locator("#execution").wait_for(state="visible", timeout=60_000)
         page.locator("#progress").wait_for(state="visible", timeout=60_000)
         page.reload(wait_until="domcontentloaded")
         page.locator("#results").wait_for(state="visible", timeout=45 * 60_000)
-        assert page.locator("#joblink").get_attribute("href") == run_url
+        assert page.evaluate("JSON.parse(sessionStorage.getItem('addressJob')).run") == run_id
+        assert page.locator('a[href*="github.com/"]').count() == 0
+        assert page.locator("#logs div").count() > 0
         assert page.locator("thead th").all_text_contents() == HEADERS
         rows = [row.locator("td").all_text_contents() for row in page.locator("#rows tr").all()]
         assert [row[0] for row in rows] == list(addresses)
@@ -49,7 +53,7 @@ def check(browser, device, addresses, preview):
             page.locator("#csv").click()
         exported = download.value.path().read_text(encoding="utf-8-sig")
         assert list(csv.reader(io.StringIO(exported, newline=""))) == [HEADERS, *rows]
-        print(f"Verified {len(rows)} result(s), reload and CSV. {run_url}", flush=True)
+        print(f"Verified {len(rows)} result(s), reload, private progress and CSV.", flush=True)
 
 
 if __name__ == "__main__":
