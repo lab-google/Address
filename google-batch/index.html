@@ -5,13 +5,13 @@
 
 #latitude,#longitude,td:nth-child(3),td:nth-child(4){font-variant-numeric:tabular-nums;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}#latitude,#longitude{font-weight:600;overflow-wrap:normal;word-break:break-word}.fallback-link{display:block;margin:12px 0 0}
 
-textarea{width:100%;min-height:180px;resize:vertical;border:1px solid #aaa;border-radius:3px;padding:12px;font:inherit;line-height:1.65}.statusbar{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}.muted{font-size:13px;color:#666}#count{font-variant-numeric:tabular-nums}#summary{white-space:pre-wrap}.foot a{margin-left:0}#results .table{max-height:560px}.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.danger{color:#a11}textarea:focus-visible{outline:3px solid #3665a0;outline-offset:2px}#joblink{margin-left:0}
+textarea{width:100%;min-height:180px;resize:vertical;border:1px solid #aaa;border-radius:3px;padding:12px;font:inherit;line-height:1.65}.statusbar{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}.muted{font-size:13px;color:#666}#count{font-variant-numeric:tabular-nums}#summary{white-space:pre-wrap}.foot a{margin-left:0}#results .table{max-height:560px}.actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.danger{color:#a11}textarea:focus-visible{outline:3px solid #3665a0;outline-offset:2px}#execution{margin-top:16px}#logs{margin-top:10px;background:#f6f7f8;padding:12px 14px;max-height:240px;overflow:auto;font-size:14px;line-height:1.7}#logs div{overflow-wrap:anywhere}.row-note{display:block;font-size:12px;color:#856000;white-space:normal;margin-top:3px}
 </style></head><body><main><header><div class="brand">ADDRESS / GOOGLE</div><h1>地址正規化</h1><p>貼上地址，每行一筆。單筆及批次使用同一個查詢入口。</p><p class="muted"><a href="https://lab-google.github.io/Address/" rel="noopener">原版台灣地址查詢</a>　｜　Google 查詢實驗版</p></header>
-<section><h2>01　地址查詢</h2><form id="form"><label for="addresses">地址</label><textarea id="addresses" required placeholder="請輸入地址，每行一筆&#10;例如：臺北市信義區市府路1號" spellcheck="false"></textarea><div class="statusbar"><span class="muted">支援全球地址；本次最多 1,000 筆。</span><span id="count">0 筆</span></div><p class="muted">地址會在瀏覽器以公鑰加密後送出，只有 GitHub Actions 工作機可解密並向 Google 查詢，免登入、免填權杖。無法確認的結果保留空白。請勿輸入無權處理的個人資料。</p><div id="captcha" style="margin:12px 0"></div><div class="actions"><button id="submit" disabled>查詢</button><button class="secondary" id="clear" type="button">清空</button></div></form><progress id="progress" max="1" value="0" hidden></progress><p id="status" role="status" aria-live="polite"></p><p id="run" hidden><a id="joblink" target="_blank" rel="noopener noreferrer">查看 GitHub Actions 執行紀錄</a></p></section>
-<section id="results" hidden><div class="statusbar"><h2>02　查詢結果</h2><button id="csv" type="button" disabled>下載 CSV</button></div><p id="summary" role="status"></p><div class="table"><table><thead><tr><th>地址</th><th>正規化後地址</th><th>緯度</th><th>經度</th></tr></thead><tbody id="rows"></tbody></table></div></section><section class="foot"><h2>資料與隱私</h2><p>此站使用 GitHub Pages、Actions 及 GAS 即時觸發。GAS 不保存查詢資料。公開 Run 僅傳入加密資料，結果以加密 Artifact 保留一天，解密金鑰保留於本瀏覽器工作階段。Google 非官方查詢可能失敗或限制使用；不保證地址或座標準確性。</p><p>工作流程：分配 → 最多 15 台分片查詢 → 彙整。單筆只啟動一台查詢工作機。</p></section></main><script>
-const $=id=>document.getElementById(id),fields=['地址','正規化後地址','緯度','經度'],repo='lab-google/Address',configUrl='./config.json',enc=new TextEncoder(),dec=new TextDecoder();
-let rows=[],job=null,timer=null,polling=false,config=null,captchaId=null,ready=false;
-async function relay(payload){if(!config?.gasUrl)throw Error('管理者尚未設定 GAS 查詢入口');const r=await fetch(config.gasUrl,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(payload),credentials:'omit',redirect:'follow',cache:'no-store'});if(!r.ok)throw Error('查詢入口 HTTP '+r.status);const d=await r.json();if(!d.ok)throw Error(({rate_limit:'今日查詢額度已用完或查詢過於頻繁',captcha_required:'請完成驗證',captcha_invalid:'驗證已失效，請重試',invalid_work:'防濫用驗證已失效，請重試',not_configured:'管理者尚未設定查詢服務',result_unavailable:'結果已過期或未產出',invalid_receipt:'查詢憑證已過期或失效'})[d.error]||d.error||'查詢入口失敗');return d;}
+<section><h2>01　地址查詢</h2><form id="form"><label for="addresses">地址</label><textarea id="addresses" required placeholder="請輸入地址，每行一筆&#10;例如：臺北市信義區市府路1號" spellcheck="false"></textarea><div class="statusbar"><span class="muted">支援全球地址；本次最多 1,000 筆。</span><span id="count">0 筆</span></div><p class="muted">地址會在瀏覽器以公鑰加密後送出，只有授權工作機可解密並向 Google 查詢，免登入、免填權杖。無法確認的結果保留空白。請勿輸入無權處理的個人資料。</p><div id="captcha" style="margin:12px 0"></div><div class="actions"><button id="submit" disabled>查詢</button><button class="secondary" id="clear" type="button">清空</button></div></form><progress id="progress" max="1" value="0" hidden></progress><p id="status" role="status" aria-live="polite"></p><details id="execution" open hidden><summary>查詢執行紀錄</summary><div id="logs" role="log" aria-live="polite"></div></details></section>
+<section id="results" hidden><div class="statusbar"><h2>02　查詢結果</h2><button id="csv" type="button" disabled>下載 CSV</button></div><p id="summary" role="status"></p><div class="table"><table><thead><tr><th>地址</th><th>正規化後地址</th><th>緯度</th><th>經度</th></tr></thead><tbody id="rows"></tbody></table></div></section><section class="foot"><h2>資料與隱私</h2><p>此站即時啟動加密查詢工作。指令服務不保存查詢地址。執行工作只接收加密資料，結果加密保留一天，解密金鑰保留於本瀏覽器工作階段。Google 非官方查詢可能失敗或限制使用；不保證地址或座標準確性。</p><p>工作流程：分配 → 最多 15 台分片查詢 → 彙整。單筆只啟動一台查詢工作機。</p></section></main><script>
+const $=id=>document.getElementById(id),fields=['地址','正規化後地址','緯度','經度'],configUrl='./config.json',enc=new TextEncoder(),dec=new TextDecoder();
+let rows=[],job=null,timer=null,polling=false,config=null,captchaId=null,ready=false,lastLog='',invalidRunSince=0;
+async function relay(payload){if(!config?.gasUrl)throw Error('管理者尚未設定 GAS 查詢入口');const r=await fetch(config.gasUrl,{method:'POST',headers:{'Content-Type':'text/plain;charset=UTF-8'},body:JSON.stringify(payload),credentials:'omit',redirect:'follow',cache:'no-store'});if(!r.ok)throw Error('查詢入口 HTTP '+r.status);const d=await r.json();if(!d.ok)throw Error(({rate_limit:'今日查詢額度已用完或查詢過於頻繁',captcha_required:'請完成驗證',captcha_invalid:'驗證已失效，請重試',invalid_work:'防濫用驗證已失效，請重試',not_configured:'管理者尚未設定查詢服務',result_unavailable:'結果已過期或未產出',invalid_receipt:'查詢憑證已過期或失效',invalid_run:'查詢識別暫時無法確認',run_unavailable:'查詢工作暫時無法讀取',artifact_unavailable:'結果暫時無法讀取',busy:'服務忙碌，請稍後再試'})[d.error]||d.error||'查詢入口失敗');return d;}
 async function init(){
   try{
     config=await (await fetch(configUrl,{cache:'no-store'})).json();
@@ -61,28 +61,34 @@ async function submissionProof(id,envelope){
   }
   throw Error('防濫用驗證逾時，請重試。');
 }
-function status(s,error=false){$('status').textContent=s;$('status').classList.toggle('danger',error)}
+function record(s){if(s===lastLog)return;lastLog=s;$('execution').hidden=false;const line=document.createElement('div');line.textContent=new Date().toLocaleTimeString('zh-TW',{hour12:false})+'　'+s;$('logs').append(line);$('logs').scrollTop=$('logs').scrollHeight}
+function resetLog(){lastLog='';invalidRunSince=0;$('logs').replaceChildren();$('execution').hidden=true}
+function status(s,error=false){$('status').textContent=s;$('status').classList.toggle('danger',error);if(s)record(s)}
+function safeError(e){const msg=String(e.message||'');return /^[\u4e00-\u9fff0-9（）()，。；、：！?\s]+$/.test(msg)?msg:'服務暫時無法回應，請稍後再試'}
+const outcomes={review:'有候選地址，但門牌未能確認',not_found:'查無候選地址',ambiguous:'有多筆相符候選，無法唯一確認',invalid_input:'地址格式不完整',empty:'空白地址',blocked:'查詢服務限制存取',network_error:'網路連線失敗',not_attempted:'尚未處理'};
+function diagnosticText(d){if(!d)return '';if(d.building_only)return '座標為門牌位置；樓層依輸入正規化，未驗證室別';if(d.status==='matched')return '';return outcomes[d.status]||(/^http_\d+$/.test(d.status)?'查詢服務回應異常':'未能確認地址')}
 function busy(b){$('submit').disabled=b||!ready;$('clear').disabled=b;$('addresses').readOnly=b}
-function render(data){rows=data;$('rows').replaceChildren();const f=document.createDocumentFragment();for(const r of rows){const tr=document.createElement('tr');for(const x of r){const td=document.createElement('td');td.textContent=x??'';tr.append(td)}f.append(tr)}$('rows').append(f);$('results').hidden=false;$('csv').disabled=!rows.length}
+function render(data,diagnostics=[]){rows=data;$('rows').replaceChildren();const f=document.createDocumentFragment();for(const [i,r] of rows.entries()){const tr=document.createElement('tr');for(const [j,x] of r.entries()){const td=document.createElement('td');td.textContent=x??'';if(j===1){const msg=diagnosticText(diagnostics[i]);if(msg){const note=document.createElement('small');note.className='row-note';note.textContent=msg;td.append(note)}}tr.append(td)}f.append(tr)}$('rows').append(f);$('results').hidden=false;$('csv').disabled=!rows.length}
 $('addresses').addEventListener('input',()=>{$('count').textContent=addresses().length+' 筆'});
 function schedule(ms=10000){clearTimeout(timer);timer=setTimeout(poll,ms)}
 function save(){sessionStorage.setItem('addressJob',JSON.stringify(job))}
 async function poll(){if(!job||polling)return;polling=true;try{
-  if(!job.done&&Date.now()-job.started>45*60000){status('查詢逾時，請查看 GitHub Run。',true);busy(false);return}
-  $('joblink').href='https://github.com/'+repo+'/actions/runs/'+job.run;
-  $('run').hidden=false;
+  if(!job.done&&Date.now()-job.started>45*60000){status('查詢逾時，請重新查詢。',true);busy(false);return}
   const response=await relay({action:'result',job_id:job.id,run_id:job.run,receipt:job.receipt});
+  invalidRunSince=0;
   if(response.result){
+    record('查詢工作完成，正在解密並彙整結果。');
     const envelope=response.result,key=await crypto.subtle.importKey('raw',unb64(job.key),'AES-GCM',false,['decrypt']);
     const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(envelope.iv),additionalData:aad(job.id)},key,unb64(envelope.data));
     const d=await unpack(plain);
     if(d.id!==job.id||d.rows.length!==job.total)throw Error('結果筆數不符');
-    render(d.rows);
+    render(d.rows,d.diagnostics||[]);
     $('progress').hidden=false;
     $('progress').max=d.total;
     $('progress').value=d.finished;
     $('summary').textContent='共 '+d.total+' 筆，成功輸出 '+d.matched+' 筆，未確認 '+(d.total-d.matched)+' 筆。';
-    status(d.finished===d.total&&!d.stop?'查詢已完成':'查詢結束，部分結果未完成。',d.finished!==d.total||d.stop);
+    const finished=d.finished===d.total&&!d.stop;
+    status(!finished?'查詢結束，部分工作未完成。':d.matched===0?'查詢結束，未能確認任何地址。':d.matched<d.total?'查詢完成，部分地址未能確認。':'查詢完成，全部地址已取得座標。',!finished||d.matched===0);
     job.done=true;
     save();
     busy(false);
@@ -91,11 +97,11 @@ async function poll(){if(!job||polling)return;polling=true;try{
   $('progress').hidden=false;
   $('progress').max=Math.min(15,job.total);
   $('progress').value=response.finished;
-  status('工作機已完成 '+response.finished+' / '+$('progress').max+' 台，完成後彙整結果。');
+  status(response.finished===0?'已受理查詢，正在分配地址或啟動工作機。':response.finished>=$('progress').max?'所有查詢工作機已完成，正在彙整結果。':'查詢工作機已完成 '+response.finished+' / '+$('progress').max+' 台。');
   schedule(20000);
-}catch(e){status('讀取結果：'+e.message,true);if(['結果已過期或未產出','查詢憑證已過期或失效'].includes(e.message)){busy(false);return}schedule(30000)}finally{polling=false}}
+}catch(e){if(e.message==='查詢識別暫時無法確認'){invalidRunSince=invalidRunSince||Date.now();if(Date.now()-invalidRunSince<90000){status('查詢工作正在同步，稍後自動更新。');schedule(5000);return}status('查詢工作無法確認，請重新送出。',true);busy(false);return}status('讀取結果：'+safeError(e),true);if(['結果已過期或未產出','查詢憑證已過期或失效'].includes(e.message)){busy(false);return}schedule(15000)}finally{polling=false}}
 $('form').addEventListener('submit',async e=>{e.preventDefault();const list=addresses();if(!list.length||list.length>1000||list.some(x=>x.length>300)){status('請輸入 1～1,000 筆地址，每筆不超過 300 字。',true);return}
-clearTimeout(timer);busy(true);$('results').hidden=true;$('run').hidden=true;$('progress').hidden=true;status('正在加密地址並送出查詢…');
+clearTimeout(timer);resetLog();busy(true);$('results').hidden=true;$('progress').hidden=true;status('正在加密地址並送出查詢…');
 try{const p=await fetch('./public-key.json',{cache:'no-store'});if(!p.ok)throw Error('管理者尚未設定一次性加密金鑰，請先執行 setup_keys.py。');const pub=await p.json();
 const rsa=await crypto.subtle.importKey('spki',unb64(pub.spki),{name:'RSA-OAEP',hash:'SHA-256'},false,['encrypt']),key=crypto.getRandomValues(new Uint8Array(32)),iv=crypto.getRandomValues(new Uint8Array(12)),id=crypto.randomUUID(),aes=await crypto.subtle.importKey('raw',key,'AES-GCM',false,['encrypt']);
 const data=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(id)},aes,await pack({id,addresses:list}));const wrapped=await crypto.subtle.encrypt({name:'RSA-OAEP'},rsa,key);
@@ -104,8 +110,9 @@ const proof=await submissionProof(id,envelope);
 const d=await relay({action:'submit',job_id:id,envelope,...proof});
 job={id,key:b64(key),total:list.length,started:Date.now(),receipt:d.receipt,run:d.run_id};
 save();
-await poll();}catch(e){job=null;sessionStorage.removeItem('addressJob');busy(false);status(e.message,true)}finally{if(captchaId!==null)grecaptcha.reset(captchaId)}});
-$('clear').addEventListener('click',()=>{$('addresses').value='';$('count').textContent='0 筆';$('results').hidden=true;$('progress').hidden=true;$('run').hidden=true;status('');job=null;sessionStorage.removeItem('addressJob');clearTimeout(timer)});
+record('查詢已受理，等待工作機啟動。');
+await poll();}catch(e){job=null;sessionStorage.removeItem('addressJob');busy(false);status(safeError(e),true)}finally{if(captchaId!==null)grecaptcha.reset(captchaId)}});
+$('clear').addEventListener('click',()=>{$('addresses').value='';$('count').textContent='0 筆';$('results').hidden=true;$('progress').hidden=true;resetLog();status('');job=null;sessionStorage.removeItem('addressJob');clearTimeout(timer)});
 function csvCell(x){let s=String(x??'');if(typeof x==='string'&&/^[=+\-@\t\r]/.test(s))s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
 $('csv').addEventListener('click',()=>{const t='\ufeff'+[fields,...rows].map(r=>r.map(csvCell).join(',')).join('\r\n'),u=URL.createObjectURL(new Blob([t],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=u;a.download='address-result.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)});
 init();
