@@ -14,6 +14,7 @@ SITE = "https://lab-google.github.io/Address/google-batch/"
 ASSETS = Path(__file__).resolve().parent
 LANDMARKS = ("臺北市信義區信義路五段7號", "臺北市中正區忠孝西路一段49號")
 HEADERS = ["地址", "正規化後地址", "緯度", "經度"]
+DIRTY = ("臺北市中正區忠孝西路一段49號", "台北市中正區忠孝西路一段四十九號四F之一")
 
 
 def check(browser, device, addresses, preview):
@@ -45,10 +46,17 @@ def check(browser, device, addresses, preview):
         assert page.locator('a[href*="github.com/"]').count() == 0
         assert page.locator("#logs div").count() > 0
         assert page.locator("thead th").all_text_contents() == HEADERS
-        rows = [row.locator("td").all_text_contents() for row in page.locator("#rows tr").all()]
+        rows = page.locator("#rows tr").evaluate_all("""rs => rs.map(r => Array.from(r.cells, c => Array.from(c.childNodes).filter(n => n.nodeType===3).map(n=>n.textContent).join('')))""")
+        assert page.locator("#worker-log-panel").is_visible()
+        assert page.locator("#worker-logs div").count() >= len(addresses)+1
         assert [row[0] for row in rows] == list(addresses)
         for _, normalized, lat, lng in rows:
             assert normalized and 21 <= float(lat) <= 26 and 119 <= float(lng) <= 123
+        if tuple(addresses)==DIRTY:
+            assert rows[1][1].endswith("49號4樓之1")
+            assert abs(float(rows[1][2])-float(rows[0][2]))<0.0001
+            assert abs(float(rows[1][3])-float(rows[0][3]))<0.0001
+            assert "未驗證室別" in page.locator("#rows tr").nth(1).inner_text()
         with page.expect_download() as download:
             page.locator("#csv").click()
         exported = download.value.path().read_text(encoding="utf-8-sig")
@@ -60,10 +68,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--mobile-only", action="store_true")
+    parser.add_argument("--dirty-only", action="store_true")
     args = parser.parse_args()
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=not bool(json.loads((ASSETS / "config.json").read_text())["captchaSiteKey"]), channel=os.getenv("ADDRESS_BROWSER_CHANNEL", "chrome"))
-        if not args.mobile_only:
-            check(browser, {"viewport": {"width": 1280, "height": 900}}, LANDMARKS[:1], args.preview)
-        check(browser, p.devices["Pixel 7"], LANDMARKS, args.preview)
+        if args.dirty_only:
+            check(browser, {"viewport": {"width": 1280, "height": 900}}, DIRTY, args.preview)
+        else:
+            if not args.mobile_only:
+                check(browser, {"viewport": {"width": 1280, "height": 900}}, LANDMARKS[:1], args.preview)
+            check(browser, p.devices["Pixel 7"], LANDMARKS, args.preview)
         browser.close()
