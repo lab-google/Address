@@ -8,10 +8,11 @@ import re
 import sys
 import time
 from pathlib import Path
+from collections import Counter
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from google_address import lookup, Blocked
+from google_address import lookup, Blocked, taiwan_components
 
 def decode(s): return base64.b64decode(s,validate=True)
 def encode(b): return base64.b64encode(b).decode("ascii")
@@ -50,18 +51,23 @@ def query():
     n=int(os.environ["WORKERS"]); i=int(os.environ["SHARD"])
     start=int(os.environ["START"]); end=int(os.environ["END"])
     if not 0<=i<n or (start,end)!=(len(rows)*i//n,len(rows)*(i+1)//n): raise ValueError("Invalid assigned range")
-    results=[]; stop=None; errors=0
+    results=[]; stop=None; errors=0; outcomes=Counter()
     for j in range(start,end):
         if stop: break
         try:
-            row,status,_=lookup(rows[j])
+            row,status,candidates=lookup(rows[j])
+            candidate_count=len(candidates)
             errors=errors+1 if status=="network_error" or status.startswith("http_5") else 0
             if errors>=3: stop="network"
         except Blocked as e:
             row,status=[rows[j],None,None,None],"blocked"
+            candidate_count=0
             stop="schema" if "Unexpected response" in str(e) else "access"
-        results.append({"idx":j,"row":row,"status":status})
+        outcomes[status]+=1
+        results.append({"idx":j,"row":row,"status":status,"candidate_count":candidate_count,"building_only":bool(status=="matched" and taiwan_components(rows[j])[1])})
         Path("shard.json").write_text(json.dumps(seal(key,id,{"id":id,"shard":i,"results":results,"stop":stop})))
+        if len(results)%10==0 or j+1==end or stop:
+            print("PROGRESS",json.dumps({"processed":len(results),"total":end-start,"outcomes":dict(outcomes)},ensure_ascii=True),flush=True)
         if stop: break
         if j+1<end: time.sleep(2)
     print("PROCESSED",len(results),"of",end-start,"stop:",stop)
@@ -69,6 +75,7 @@ def query():
 def merge():
     id,key,addresses=load()
     rows=[[x,None,None,None] for x in addresses]; seen=set(); matched=0; stopped=False
+    diagnostics=[{"status":"not_attempted","candidate_count":0,"building_only":False} for _ in addresses]
     for path in sorted(Path("shards").glob("**/shard.json")):
         data=open_seal(key,id,json.loads(path.read_text()))
         if data["id"]!=id: raise ValueError("Wrong job")
@@ -77,10 +84,11 @@ def merge():
             i=r["idx"]
             if i in seen or not 0<=i<len(rows) or r["row"][0]!=addresses[i] or len(r["row"])!=4: raise ValueError("Invalid shard")
             seen.add(i); rows[i]=r["row"]; matched+=r["status"]=="matched"
-    result={"id":id,"total":len(rows),"finished":len(seen),"matched":matched,"stop":stopped,"rows":rows}
+            diagnostics[i]={"status":r["status"],"candidate_count":r.get("candidate_count",0),"building_only":bool(r.get("building_only"))}
+    result={"id":id,"total":len(rows),"finished":len(seen),"matched":matched,"stop":stopped,"rows":rows,"diagnostics":diagnostics}
     content=json.dumps(seal(key,id,result),separators=(",",":")).encode()
     Path("merged.json").write_bytes(content)
-    print("SUMMARY",json.dumps({k:v for k,v in result.items() if k!="rows"}))
+    print("SUMMARY",json.dumps({k:v for k,v in result.items() if k not in ("rows","diagnostics")}))
 def fixture():
     """Test only: fixed public landmarks, never real user inputs or production keys."""
     from cryptography.hazmat.primitives.asymmetric import rsa
