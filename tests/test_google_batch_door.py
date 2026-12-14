@@ -40,5 +40,37 @@ class GoogleDoorTests(unittest.TestCase):
             self.assertEqual(status,"review")
             self.assertEqual(row[1:],[None,None,None])
 
+    def test_worker_events_and_merge(self):
+        import os
+        import tempfile
+        import json
+        import git_runner as runner
+        address="臺北市中正區示例路94巷五弄三號四F之一"
+        key=bytes(range(32))
+        job="aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        row=[address,"臺北市中正區示例路94巷5弄3號4樓之1",25.0,121.0]
+        old=os.getcwd()
+        with tempfile.TemporaryDirectory() as folder:
+            try:
+                os.chdir(folder)
+                with patch.object(runner,"load",return_value=(job,key,[address])), patch.object(runner,"lookup",return_value=(row,"matched",[(row[1],25.0,121.0)])), patch.dict(os.environ,{"WORKERS":"1","SHARD":"0","START":"0","END":"1"}):
+                    runner.query()
+                    raw=Path("shard.json").read_text()
+                    self.assertNotIn(address,raw)
+                    packet=runner.open_seal(key,job,json.loads(raw))
+                    self.assertEqual(packet["events"][-1]["outcomes"],{"matched":1})
+                    self.assertEqual(packet["events"][-1]["processed"],1)
+                    self.assertTrue(packet["results"][0]["building_only"])
+                    Path("shards").mkdir()
+                    Path("shard.json").rename("shards/shard.json")
+                    runner.merge()
+                    result=runner.open_seal(key,job,json.loads(Path("merged.json").read_text()))
+                    self.assertEqual(result["rows"],[row])
+                    self.assertEqual(result["worker_logs"][0]["events"],packet["events"])
+                    self.assertEqual(result["diagnostics"][0]["status"],"matched")
+                    self.assertEqual(result["matched"],1)
+            finally:
+                os.chdir(old)
+
 if __name__=="__main__":
     unittest.main()
