@@ -38,9 +38,9 @@ def parse(raw):
             return
         # Address and marker coordinates must come from the same structured place.
         if len(p) > 39 and isinstance(p[39], str) and isinstance(p[9], list) and len(p[9]) > 3:
-            addr, lat, lng = p[39].strip(), p[9][2], p[9][3]
-            if addr and type(lat) in (int,float) and type(lng) in (int,float) and math.isfinite(lat) and math.isfinite(lng) and abs(lat)<=90 and abs(lng)<=180 and (lat or lng):
-                found[(normalize(addr),round(lat,7),round(lng,7))] = (addr,lat,lng)
+            addr, lat, lng = p[39], p[9][2], p[9][3]
+            if addr.strip() and type(lat) in (int,float) and type(lng) in (int,float) and math.isfinite(lat) and math.isfinite(lng) and abs(lat)<=90 and abs(lng)<=180 and (lat or lng):
+                found[(addr,lat,lng)] = (addr,lat,lng)
         for item in p:
             if isinstance(item,list):
                 visit(item)
@@ -93,43 +93,11 @@ def taiwan_components(address):
     return text,floor
 
 
-def choose(query, candidates):
-    # Compare without postal prefix and trailing country name. No fuzzy promotion.
-    def key(s):
-        s,_=taiwan_components(s)
-        s=normalize(s)
-        s=re.sub(r"^(?:\d{6}|\d{5}|\d{3})(?=[\u4e00-\u9fff])","",s)
-        s=re.sub(r"(?:taiwanroc|taiwan|台灣)$","",s)
-        s=re.sub(r"^(?:taiwan|台灣)(?=[\u4e00-\u9fff])","",s)
-        digits="零一二三四五六七八九"
-        s=re.sub(r"([1-9])段",lambda m:digits[int(m.group(1))]+"段",s)
-        return s
-    query_key=key(query)
-    exact=[c for c in candidates if key(c[0])==query_key]
-    if not exact:
-        # Google can insert the village between the district and the street.
-        # Accept that one insertion only when the street and house number match.
-        street=re.fullmatch(r"([\u4e00-\u9fff]{2,3}[縣市][\u4e00-\u9fff]{1,4}?[區鄉鎮市])([\u4e00-\u9fff]+[路街大道][\u4e00-\u9fff0-9]*\d號.*)",query_key)
-        if street and not re.match(r"[\u4e00-\u9fff]{1,5}[村里]",street[2]):
-            pattern=re.compile(re.escape(street[1])+r"[\u4e00-\u9fff]{1,5}[村里]"+re.escape(street[2]))
-            exact=[c for c in candidates if pattern.fullmatch(key(c[0]))]
-    if len(exact)==1:
-        return exact[0], "matched"
-    if len(exact)>1:
-        return None,"ambiguous"
-    if not candidates:
-        return None,"not_found"
-    # Google's suggestion is retained for review, not asserted as the right address.
-    return None, "review"
-
 def lookup(address, lang="zh-TW", region=None):
     row=[address,None,None,None]
     if not address.strip():
         return row,"empty",[]
-    base,floor=taiwan_components(address)
-    query=" ".join(base.split())
-    if not query or any(unicodedata.category(c)=="Cc" for c in query):
-        return row,"invalid_input",[]
+    query=address
     params={"tbm":"map","hl":lang,"q":query}
     if region:
         params["gl"]=region
@@ -156,16 +124,12 @@ def lookup(address, lang="zh-TW", region=None):
         candidates=parse(raw)
     except (ValueError,RecursionError):
         raise Blocked("Unexpected response; stop rather than retry")
-    match,status=choose(base,candidates)
-    if match:
-        if floor:
-            # Match the exact numbered building before appending the supplied floor.
-            # Do not claim the map provider verified a particular unit or floor.
-            normalized,_=taiwan_components(match[0])
-            row[1:]=[normalized+floor,match[1],match[2]]
-        else:
-            row[1:]=match
-    return row,status,candidates
+    # Google supplies the result order. Do not compare, rewrite or reject
+    # returned addresses based on the user's input. Keep all candidates.
+    if candidates:
+        row[1:]=candidates[0]
+        return row,"matched",candidates
+    return row,"not_found",[]
 
 def read_rows(path):
     if path.suffix.lower()==".xlsx":
@@ -227,8 +191,8 @@ def main():
         row,status,candidates=lookup(query,args.lang,args.region)
         print(json.dumps(dict(zip(FIELDS,row)),ensure_ascii=False))
         print("Status:",status,file=sys.stderr)
-        if status=="review":
-            print("Google candidates:",json.dumps(candidates[:5],ensure_ascii=False),file=sys.stderr)
+        if len(candidates)>1:
+            print("Google candidates:",json.dumps(candidates,ensure_ascii=False),file=sys.stderr)
         return
     addresses=read_rows(args.input)
     counts=Counter()
@@ -258,7 +222,7 @@ def main():
                 time.sleep(max(1.0,args.delay))
         counts[status]+=1
         rows.append(row)
-        report.append({"row":i+1,"status":status,"candidate_count":len(candidates),"google_candidates":candidates[:5],"output":row})
+        report.append({"row":i+1,"status":status,"candidate_count":len(candidates),"google_candidates":candidates,"output":row})
         checkpoint()
         if (i+1)%10==0:
             print("PROGRESS",i+1,dict(counts),flush=True)
