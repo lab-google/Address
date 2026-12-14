@@ -57,7 +57,15 @@ def choose(query, candidates):
         digits="零一二三四五六七八九"
         s=re.sub(r"([1-9])段",lambda m:digits[int(m.group(1))]+"段",s)
         return s
-    exact=[c for c in candidates if key(c[0])==key(query)]
+    query_key=key(query)
+    exact=[c for c in candidates if key(c[0])==query_key]
+    if not exact:
+        # Google can insert the village between the district and the street.
+        # Accept that one insertion only when the street and house number match.
+        street=re.fullmatch(r"([\u4e00-\u9fff]{2,3}[縣市][\u4e00-\u9fff]{1,4}?[區鄉鎮市])([\u4e00-\u9fff]+[路街大道][\u4e00-\u9fff0-9]*\d號.*)",query_key)
+        if street and not re.match(r"[\u4e00-\u9fff]{1,5}[村里]",street[2]):
+            pattern=re.compile(re.escape(street[1])+r"[\u4e00-\u9fff]{1,5}[村里]"+re.escape(street[2]))
+            exact=[c for c in candidates if pattern.fullmatch(key(c[0]))]
     if len(exact)==1:
         return exact[0], "matched"
     if len(exact)>1:

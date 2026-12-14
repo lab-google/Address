@@ -1,12 +1,14 @@
 # Address GAS direct cutover
-Staged branch only. No live change until deploy and end-to-end test.
-1. Create a separate standalone Apps Script project. Copy Code.gs and appsscript.json. Deploy Web app as owner, access Anyone. No triggers, no Sheets, no data storage.
-2. Script Properties: ADDRESS_GITHUB_TOKEN (fine-grained token only lab-google/Address, Actions read/write, metadata read); ADDRESS_CAPTCHA_SECRET (reCAPTCHA v2 for lab-google.github.io); optional ADDRESS_DAILY_LIMIT (default 20, max 100). Never commit either secret. ADDRESS_RATE stores aggregate daily/minute counters only.
-3. Put public web app /exec URL and public reCAPTCHA site key into google-batch/config.json. Verify doGet and cross-origin simple POST from GitHub Pages; test invalid/captcha-rejected calls and one public landmark query after controlled cutover. GAS uses a 24-hour signed receipt to restrict artifact retrieval and returns encrypted artifact content only; GitHub Actions preserves encryption and 1-day retention.
-4. Merge only after config is ready. Existing old runner workflow and python file removed in this branch; current main remains functional until merge. Old encrypted results branch remains historical; no new result commits. Existing 15-day data update untouched.
-5. Do not reuse scheduler's broad GitHub token or change its project. Check GitHub dispatch permission (workflow actor is repo owner), artifact retrieval, pages deploy and original website. If cutover fails, revert commit promptly. No user addresses in tests.
 
-## Existing deployment (2026-12-14)
-The standalone script was created and deployed via Scheduler's existing clasp authorization, without modifying its main branch or its live schedule. Script editor: https://script.google.com/home/projects/1AKgm6mfBjjFm8smiAPfxOo1XtqkO4Y3LgfpiuZqa7YWA760ZrdrhcEKL/edit
-Web app: https://script.google.com/macros/s/AKfycbwXYP7uVvSj4fOwAaNWyRmxsMJDZjV8WN3KXsfYHu6Ekk7BWd_b6bBEZl6fbz5NoRlpug/exec
-Do not create another project. Configure the dedicated token and reCAPTCHA secret in this project's Script Properties, and set the public site key in config.json. No secret belongs in GitHub code or chat. Production main must remain unchanged until real submit and result retrieval are verified.
+Use the existing standalone [Address Direct Query project](https://script.google.com/home/projects/1AKgm6mfBjjFm8smiAPfxOo1XtqkO4Y3LgfpiuZqa7YWA760ZrdrhcEKL/edit). Push `Code.gs` and `appsscript.json` and update the existing deployment with clasp. The Web App executes as the deployer and permits anonymous access. Run `doGet` as the deployer in the editor if Google requires first-time consent for external HTTP requests. Anyone can check `/exec` without triggering a run.
+
+Configure these Script Properties in the standalone project:
+
+- `ADDRESS_GITHUB_TOKEN` — fine-grained token issued by the repository owner, scoped to `lab-google/Address` with Actions read/write and GitHub's required Metadata read.
+- `ADDRESS_CAPTCHA_SECRET` — reCAPTCHA v2 checkbox secret for `lab-google.github.io`. Place the matching public site key in `google-batch/config.json`.
+- `ADDRESS_PREVIEW=true` — dispatch to `address-gas-direct` before cutover. Remove this property to dispatch to `main`.
+- `ADDRESS_DAILY_LIMIT` — optional daily submission limit. Defaults to 20 and is capped at 100. `ADDRESS_RATE` holds aggregate counters.
+
+From the checkout run `python google-batch/test_live_page.py --preview`. It serves only the staged static assets at the production origin in its isolated browser and uses live reCAPTCHA, GAS, GitHub Actions and Artifact endpoints. It checks one desktop query and a mobile-emulated two-address query, including Run ID, progress, reload, decryption and CSV. Check job timestamps, encrypted Artifact contents and retention with GitHub CLI.
+
+After preview acceptance, deploy from `main` through `pages.yml`, which builds the original site from the published dataset and adds the batch page to the same release. Switch GAS to `main`, verify both production URLs, and confirm the legacy command workflow and Address-only Supabase integration are retired. Keep the nationwide data update schedule and central GAS scheduler in service.
