@@ -4,8 +4,7 @@ from pathlib import Path
 from huggingface_hub import HfApi, hf_hub_download
 
 def main():
-    token=os.environ.get("HF_TOKEN") or None
-    if not token: raise SystemExit("HF_TOKEN missing; restore skipped")
+    token=os.environ.get("HF_TOKEN") or False
     repo=os.environ.get("HF_DATASET_REPO") or "hub-google/Address"
     api=HfApi(token=token)
     revision=os.environ.get("HF_REVISION") or api.repo_info(repo_id=repo,repo_type="dataset").sha

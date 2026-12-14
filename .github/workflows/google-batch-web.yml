@@ -16,7 +16,7 @@ permissions:
 jobs:
   prepare:
     name: 00 Prepare
-    if: github.ref == 'refs/heads/main' && (github.actor == github.repository_owner || github.actor == 'github-actions[bot]')
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/address-gas-direct') && github.actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:

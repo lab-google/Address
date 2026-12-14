@@ -1,25 +1,27 @@
-name: Google Batch Deployed Browser Smoke
+name: Google Batch Deployed Relay Smoke
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/google-batch-browser-smoke.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  browser:
+  relay:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
-      - run: pip install cryptography playwright
-      - run: python -m playwright install --with-deps chromium
-      - run: python google-batch/test_live_page.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: deployed-batch-browser-evidence
-          path: |
-            address-ui-smoke.csv
-            address-ui-smoke.png
-          retention-days: 3
+      - name: Check public health and invalid submission
+        run: |
+          python - <<'PY'
+          import json
+          from urllib.request import Request, urlopen
+
+          with open("google-batch/config.json") as config:
+              url = json.load(config)["gasUrl"]
+          with urlopen(url, timeout=30) as response:
+              assert json.load(response) == {"ok": True, "service": "address-direct-v1"}
+          request = Request(url, data=b'{"action":"submit","job_id":"invalid"}',
+                            headers={"Content-Type": "text/plain;charset=UTF-8",
+                                     "Origin": "https://lab-google.github.io"})
+          with urlopen(request, timeout=30) as response:
+              assert json.load(response) == {"ok": False, "error": "invalid_id"}
+          PY

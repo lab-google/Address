@@ -12,6 +12,9 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      - "google-batch/index.html"
+      - "google-batch/config.json"
+      - "google-batch/public-key.json"
       - "build_pages.py"
       - "build_admin.py"
       - "postal_admin.py"
@@ -53,29 +56,30 @@ jobs:
           python tests/extended_reference.py
           node tests/missing-door-text.mjs
           python -m unittest discover -s tests -v
-      - name: 確認 HF_TOKEN 與正式資料庫存取權限
+      - name: 固定正式資料集版本
+        id: dataset
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REVISION: ${{ inputs.hf_revision }}
         run: |
-          python - <<'PY'
+          python - <<'PY' >> "$GITHUB_OUTPUT"
           import os
           from huggingface_hub import HfApi
-          token = os.environ.get("HF_TOKEN")
-          if not token:
-              raise SystemExit("請於 GitHub Actions Secrets 設定 HF_TOKEN（hub-google/Address）")
-          api = HfApi(token=token)
-          api.repo_info(repo_id="hub-google/Address", repo_type="dataset")
-          print("HF_TOKEN_DATASET_READ_VERIFIED")
+          api = HfApi(token=os.environ.get("HF_TOKEN") or False)
+          revision = os.environ.get("HF_REVISION") or api.repo_info(repo_id="hub-google/Address", repo_type="dataset").sha
+          if not revision:
+              raise SystemExit("HF revision unavailable")
+          print("revision=" + revision)
           PY
       - name: 從HF還原本次已保存的正式版本
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_REVISION: ${{ inputs.hf_revision }}
+          HF_REVISION: ${{ steps.dataset.outputs.revision }}
         run: python hf_restore.py
       - name: 從同一HF版本還原經行政區套疊驗證的座標警示
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_REVISION: ${{ inputs.hf_revision }}
+          HF_REVISION: ${{ steps.dataset.outputs.revision }}
         run: python hf_quality_restore.py
       - name: 核對SQLite及已發布資料覆蓋
         run: python snapshot.py --published
@@ -103,7 +107,7 @@ jobs:
       - name: 加入獨立 Google 地址批次頁面
         run: |
           mkdir -p _site/google-batch
-          cp google-batch/index.html google-batch/config.json _site/google-batch/
+          cp google-batch/index.html google-batch/config.json google-batch/public-key.json _site/google-batch/
       - name: 保存真實資料網站建置產物
         uses: actions/upload-artifact@v4
         with:

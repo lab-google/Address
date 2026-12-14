@@ -1,38 +1,59 @@
-"""Check the deployed page using a real public-fixture result from GitHub."""
-import base64,hashlib,json,uuid
-from pathlib import Path
-from playwright.sync_api import sync_playwright
-from git_runner import open_seal
+"""Exercise the browser against a real GAS deployment and live Actions runs."""
 
-run="48747849307"
-id="58b609cb-8ba6-486c-ab9d-d45d1f50da83"
-key=hashlib.sha256(("address-public-test:"+run).encode()).digest()
-site="https://lab-google.github.io/Address/google-batch/"
-raw="https://raw.githubusercontent.com/lab-google/Address/google-batch-results/jobs/"+id+".json"
-with sync_playwright() as p:
-    browser=p.chromium.launch(headless=True)
-    ctx=browser.new_context(accept_downloads=True,viewport={"width":1280,"height":900})
-    page=ctx.new_page()
-    r=page.request.get(raw)
-    assert r.ok, "Published result is unavailable"
-    expected=open_seal(key,id,r.json())
-    job={"id":id,"key":base64.b64encode(key).decode(),"total":2,"started":0,"run":int(run)}
-    page.add_init_script("sessionStorage.setItem('addressJob', "+json.dumps(json.dumps(job))+");")
-    page.goto(site,wait_until="domcontentloaded",timeout=60000)
-    page.locator("#results").wait_for(state="visible",timeout=60000)
-    assert page.locator("thead th").all_text_contents()==["地址","正規化後地址","緯度","經度"]
-    rows=page.locator("#rows tr")
-    assert rows.count()==2
-    for i,r in enumerate(expected["rows"]):
-        assert rows.nth(i).locator("td").all_text_contents()==["" if x is None else str(x) for x in r]
-    with page.expect_download() as event:
-        page.locator("#csv").click()
-    event.value.save_as("address-ui-smoke.csv")
-    import csv
-    with open("address-ui-smoke.csv",encoding="utf-8-sig",newline="") as f:
-        exported=list(csv.reader(f))
-    assert exported[0]==["地址","正規化後地址","緯度","經度"]
-    assert exported[1:]==[["" if x is None else str(x) for x in r] for r in expected["rows"]]
-    page.screenshot(path="address-ui-smoke.png",full_page=True)
-    print("LIVE_PAGE_RESULT_AND_CSV verified",len(expected["rows"]),"rows, matched",expected["matched"])
-    browser.close()
+import argparse
+import csv
+import io
+import os
+import re
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+SITE = "https://lab-google.github.io/Address/google-batch/"
+ASSETS = Path(__file__).resolve().parent
+LANDMARKS = ("臺北市信義區信義路五段7號", "臺北市信義區市府路1號")
+HEADERS = ["地址", "正規化後地址", "緯度", "經度"]
+
+
+def check(browser, device, addresses, preview):
+    with browser.new_context(accept_downloads=True, **device) as context:
+        page = context.new_page()
+        if preview:
+            # Serve this checkout's static assets at the real reCAPTCHA origin.
+            # All GAS, reCAPTCHA and GitHub traffic goes to the live services.
+            for path, file in {"": "index.html", "config.json": "config.json",
+                               "public-key.json": "public-key.json"}.items():
+                page.route(SITE + path, lambda route, file=file: route.fulfill(path=ASSETS / file))
+        page.goto(SITE, wait_until="domcontentloaded")
+        page.locator("#addresses").fill("\n".join(addresses))
+        print("Complete reCAPTCHA in the browser. The test will click Search.", flush=True)
+        page.wait_for_function("window.grecaptcha && grecaptcha.getResponse()", timeout=180_000)
+        page.locator("#submit").click()
+        page.locator("#joblink").wait_for(state="visible", timeout=60_000)
+        run_url = page.locator("#joblink").get_attribute("href")
+        assert re.fullmatch(r"https://github.com/lab-google/Address/actions/runs/\d+", run_url)
+        page.locator("#progress").wait_for(state="visible", timeout=60_000)
+        page.reload(wait_until="domcontentloaded")
+        page.locator("#results").wait_for(state="visible", timeout=45 * 60_000)
+        assert page.locator("#joblink").get_attribute("href") == run_url
+        assert page.locator("thead th").all_text_contents() == HEADERS
+        rows = [row.locator("td").all_text_contents() for row in page.locator("#rows tr").all()]
+        assert [row[0] for row in rows] == list(addresses)
+        for _, normalized, lat, lng in rows:
+            assert normalized and 21 <= float(lat) <= 26 and 119 <= float(lng) <= 123
+        with page.expect_download() as download:
+            page.locator("#csv").click()
+        exported = download.value.path().read_text(encoding="utf-8-sig")
+        assert list(csv.reader(io.StringIO(exported, newline=""))) == [HEADERS, *rows]
+        print(f"Verified {len(rows)} result(s), reload and CSV. {run_url}", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--preview", action="store_true")
+    args = parser.parse_args()
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=False, channel=os.getenv("ADDRESS_BROWSER_CHANNEL", "chrome"))
+        check(browser, {"viewport": {"width": 1280, "height": 900}}, LANDMARKS[:1], args.preview)
+        check(browser, p.devices["Pixel 7"], LANDMARKS, args.preview)
+        browser.close()
