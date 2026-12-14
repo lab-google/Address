@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'google-batch/index.html'
+      - 'google-batch/config.json'
       - '.github/workflows/google-batch-pages.yml'
   workflow_dispatch:
     inputs:
@@ -36,7 +37,8 @@ jobs:
           test -s _site/index.html
           test -s _site/data/manifest.json
           mkdir -p _site/google-batch
-          cp google-batch/index.html _site/google-batch/index.html
+          cp google-batch/index.html google-batch/config.json _site/google-batch/
+          python -c "import json; c=json.load(open('google-batch/config.json')); assert c['gasUrl'] and c['captchaSiteKey'], 'GAS not configured; do not deploy'"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

@@ -8,7 +8,6 @@ import re
 import sys
 import time
 from pathlib import Path
-from urllib.request import Request, urlopen
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -81,10 +80,6 @@ def merge():
     result={"id":id,"total":len(rows),"finished":len(seen),"matched":matched,"stop":stopped,"rows":rows}
     content=json.dumps(seal(key,id,result),separators=(",",":")).encode()
     Path("merged.json").write_bytes(content)
-    payload=json.dumps({"message":"Store encrypted batch result "+id,"content":encode(content),"branch":"google-batch-results"}).encode()
-    request=Request("https://api.github.com/repos/lab-google/Address/contents/jobs/"+id+".json",data=payload,method="PUT",headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"],"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28","Content-Type":"application/json"})
-    with urlopen(request,timeout=30) as response:
-        if response.status not in (200,201): raise RuntimeError("Publish failed")
     print("SUMMARY",json.dumps({k:v for k,v in result.items() if k!="rows"}))
 def fixture():
     """Test only: fixed public landmarks, never real user inputs or production keys."""

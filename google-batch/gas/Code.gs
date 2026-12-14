@@ -1,0 +1,62 @@
+// Stateless, fixed-purpose Address relay. Never store or log user data.
+const API='https://api.github.com/repos/lab-google/Address', WF='google-batch-web.yml';
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+function out_(data){return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);}
+function doGet(){return out_({ok:true,service:'address-direct-v1'});}
+function gh_(path,method,payload){
+  const token=PropertiesService.getScriptProperties().getProperty('ADDRESS_GITHUB_TOKEN');
+  if(!token)throw Error('not_configured');
+  const options={method:method||'get',headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'},muteHttpExceptions:true,followRedirects:false};
+  if(payload){options.contentType='application/json';options.payload=JSON.stringify(payload);}
+  return UrlFetchApp.fetch(API+path,options);
+}
+function captcha_(token){
+  const secret=PropertiesService.getScriptProperties().getProperty('ADDRESS_CAPTCHA_SECRET');
+  if(!secret||typeof token!=='string'||!token||token.length>4096)throw Error('captcha_required');
+  const r=JSON.parse(UrlFetchApp.fetch('https://www.google.com/recaptcha/api/siteverify',{method:'post',payload:{secret:secret,response:token},muteHttpExceptions:true}).getContentText());
+  if(!r.success||r.hostname!=='lab-google.github.io')throw Error('captcha_invalid');
+}
+function limit_(){
+  const lock=LockService.getScriptLock();if(!lock.tryLock(3000))throw Error('busy');
+  try{
+    const p=PropertiesService.getScriptProperties(),day=Utilities.formatDate(new Date(),'Asia/Taipei','yyyy-MM-dd'),minute=Math.floor(Date.now()/60000),old=JSON.parse(p.getProperty('ADDRESS_RATE')||'{}');
+    const daily=old.day===day?old.daily||0:0,count=old.minute===minute?old.count||0:0,max=Math.max(1,Math.min(100,Number(p.getProperty('ADDRESS_DAILY_LIMIT'))||20));
+    if(daily>=max||count>=2)throw Error('rate_limit');
+    p.setProperty('ADDRESS_RATE',JSON.stringify({day:day,daily:daily+1,minute:minute,count:count+1}));
+  }finally{lock.releaseLock();}
+}
+function submit_(d){
+  if(typeof d.envelope!=='string'||d.envelope.length>60000)throw Error('invalid_envelope');
+  const e=JSON.parse(d.envelope),b=/^[A-Za-z0-9+/]+={0,2}$/;
+  if(!e||Object.keys(e).sort().join(',')!=='data,iv,key'||!['data','iv','key'].every(k=>typeof e[k]==='string'&&b.test(e[k]))||e.iv.length!==16||e.key.length<300||e.key.length>700||e.data.length<24)throw Error('invalid_envelope');
+  captcha_(d.captcha);limit_();
+  const r=gh_('/actions/workflows/'+WF+'/dispatches','post',{ref:'main',inputs:{job_id:d.job_id,envelope:d.envelope}});
+  const s=r.getResponseCode();if(![200,201,204].includes(s))throw Error('dispatch_failed_'+s);
+  let id=null;try{const v=JSON.parse(r.getContentText());id=v.workflow_run_id||v.id||null;}catch(_){}
+  return {ok:true,run_id:id};
+}
+function result_(d){
+  if(!/^\d{1,20}$/.test(String(d.run_id)))throw Error('invalid_run');
+  const rr=gh_('/actions/runs/'+d.run_id);if(rr.getResponseCode()!==200)throw Error('run_unavailable');
+  const r=JSON.parse(rr.getContentText());
+  if(r.display_title!=='Address batch '+d.job_id||r.head_branch!=='main'||r.event!=='workflow_dispatch'||!String(r.path||'').startsWith('.github/workflows/'+WF))throw Error('invalid_run');
+  if(r.status!=='completed')return {ok:true,pending:true};
+  const ar=gh_('/actions/runs/'+d.run_id+'/artifacts?per_page=100');if(ar.getResponseCode()!==200)throw Error('artifact_unavailable');
+  const a=(JSON.parse(ar.getContentText()).artifacts||[]).find(x=>x.name==='encrypted-result-'+d.job_id&&!x.expired);
+  if(!a)throw Error('result_unavailable');if(a.size_in_bytes>2000000)throw Error('result_too_large');
+  const z=gh_('/actions/artifacts/'+a.id+'/zip');let blob;
+  if(z.getResponseCode()===302){
+    const h=z.getAllHeaders(),url=h.Location||h.location;if(typeof url!=='string'||!url.startsWith('https://'))throw Error('download_failed');
+    const res=UrlFetchApp.fetch(url,{muteHttpExceptions:true});if(res.getResponseCode()!==200)throw Error('download_failed');blob=res.getBlob();
+  }else if(z.getResponseCode()===200)blob=z.getBlob();else throw Error('download_failed');
+  const f=Utilities.unzip(blob.setContentType('application/zip')).find(x=>x.getName()==='merged.json');if(!f)throw Error('result_missing');
+  const e=JSON.parse(f.getDataAsString());if(typeof e.iv!=='string'||typeof e.data!=='string')throw Error('invalid_result');
+  return {ok:true,result:e};
+}
+function doPost(e){
+  try{
+    const body=e&&e.postData&&e.postData.contents;if(typeof body!=='string'||body.length>70000)throw Error('invalid_request');
+    const d=JSON.parse(body);if(!d||!UUID.test(d.job_id||''))throw Error('invalid_id');
+    if(d.action==='submit')return out_(submit_(d));if(d.action==='result')return out_(result_(d));throw Error('invalid_action');
+  }catch(e){const m=String(e.message||'');return out_({ok:false,error:/^(invalid_[a-z]+|not_configured|captcha_required|captcha_invalid|busy|rate_limit|dispatch_failed_\d+|run_unavailable|artifact_unavailable|result_unavailable|result_too_large|download_failed|result_missing)$/.test(m)?m:'request_failed'});}
+}

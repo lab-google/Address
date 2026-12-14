@@ -1,0 +1,18 @@
+name: Address direct static checks
+on:
+  push:
+    branches: [address-gas-direct]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          node --check < google-batch/gas/Code.gs
+          python -c "from pathlib import Path; p=Path('google-batch/index.html').read_text(); Path('/tmp/address.js').write_text(p.split('<script>')[1].split('</script>')[0])"
+          node --check /tmp/address.js
+          python -m py_compile google-batch/git_runner.py
+          pip install cryptography
+          python google-batch/git_runner.py selftest
