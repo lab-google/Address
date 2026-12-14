@@ -16,3 +16,17 @@ jobs:
           python -m py_compile google-batch/git_runner.py
           pip install cryptography
           python google-batch/git_runner.py selftest
+      - name: Check deployed GAS health without dispatching a query
+        run: |
+          python - <<'PY'
+          import json
+          from urllib.request import urlopen, Request
+          url=json.load(open('google-batch/config.json'))['gasUrl']
+          with urlopen(url,timeout=30) as r:
+              d=json.load(r)
+          assert d=={'ok':True,'service':'address-direct-v1'}, 'Unexpected health response'
+          req=Request(url,data=b'{"action":"submit","job_id":"invalid"}',headers={'Content-Type':'text/plain;charset=UTF-8','Origin':'https://lab-google.github.io'},method='POST')
+          with urlopen(req,timeout=30) as r:
+              assert json.load(r)=={'ok':False,'error':'invalid_id'}
+          print('GAS_HEALTH_AND_INVALID_REQUEST_OK')
+          PY
