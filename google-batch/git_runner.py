@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from google_address import lookup, Blocked, taiwan_components
+from google_address import lookup, Blocked
 
 def decode(s): return base64.b64decode(s,validate=True)
 def encode(b): return base64.b64encode(b).decode("ascii")
@@ -64,10 +64,11 @@ def query():
             if errors>=3: stop="network"
         except Blocked as e:
             row,status=[rows[j],None,None,None],"blocked"
+            candidates=[]
             candidate_count=0
             stop="schema" if "Unexpected response" in str(e) else "access"
         outcomes[status]+=1
-        results.append({"idx":j,"row":row,"status":status,"candidate_count":candidate_count,"building_only":bool(status=="matched" and taiwan_components(rows[j])[1])})
+        results.append({"idx":j,"row":row,"status":status,"candidate_count":candidate_count,"candidates":candidates})
         if len(results)%10==0 or j+1==end or stop:
             event={"at":stamp(),"processed":len(results),"total":end-start,"outcomes":dict(outcomes)}
             events.append(event)
@@ -80,7 +81,7 @@ def query():
 def merge():
     id,key,addresses=load()
     rows=[[x,None,None,None] for x in addresses]; seen=set(); matched=0; stopped=False
-    diagnostics=[{"status":"not_attempted","candidate_count":0,"building_only":False} for _ in addresses]
+    diagnostics=[{"status":"not_attempted","candidate_count":0,"candidates":[]} for _ in addresses]
     worker_logs=[]
     for path in sorted(Path("shards").glob("**/shard.json")):
         data=open_seal(key,id,json.loads(path.read_text()))
@@ -91,7 +92,7 @@ def merge():
             i=r["idx"]
             if i in seen or not 0<=i<len(rows) or r["row"][0]!=addresses[i] or len(r["row"])!=4: raise ValueError("Invalid shard")
             seen.add(i); rows[i]=r["row"]; matched+=r["status"]=="matched"
-            diagnostics[i]={"status":r["status"],"candidate_count":r.get("candidate_count",0),"building_only":bool(r.get("building_only"))}
+            diagnostics[i]={"status":r["status"],"candidate_count":r.get("candidate_count",0),"candidates":r.get("candidates",[])}
     result={"id":id,"total":len(rows),"finished":len(seen),"matched":matched,"stop":stopped,"rows":rows,"diagnostics":diagnostics,"worker_logs":worker_logs,"merged_at":stamp()}
     content=json.dumps(seal(key,id,result),separators=(",",":")).encode()
     Path("merged.json").write_bytes(content)
