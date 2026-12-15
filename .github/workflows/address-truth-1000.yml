@@ -1,0 +1,207 @@
+name: Independent official address truth benchmark 1000
+on:
+  push:
+    branches: [test/address-truth-1000]
+    paths: ['.github/workflows/address-truth-1000.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install requests playwright
+      - name: Freeze independent official reference before contacting Google
+        run: |
+          python -u - <<'PY'
+          import csv,io,json,hashlib,re,unicodedata
+          from pathlib import Path
+          from collections import defaultdict,Counter
+          import requests
+          root=Path('tests/fixtures/address-truth-v1')
+          root.mkdir(parents=True,exist_ok=True)
+          fixture=root/'cases.json'
+          source='https://data.gov.tw/dataset/5950'
+          url='https://www.post.gov.tw/post/internet/Templates/getOpenDataFile.jsp?vkey=B484EB27-B3F0-4D02-8F62-047D20C64078'
+          cities='臺北市 新北市 桃園市 臺中市 臺南市 高雄市 基隆市 新竹市 嘉義市 新竹縣 苗栗縣 彰化縣 南投縣 雲林縣 嘉義縣 屏東縣 宜蘭縣 花蓮縣 臺東縣 澎湖縣 金門縣 連江縣'.split()
+          def clean(s):
+              return re.sub(r'\s+','',unicodedata.normalize('NFKC',s or '')).replace('台','臺')
+          def rank(s):
+              return hashlib.sha256(('address-truth-v1|'+s).encode()).hexdigest()
+          if fixture.exists():
+              cases=json.loads(fixture.read_text())
+              meta=json.loads((root/'source.json').read_text())
+              assert hashlib.sha256(fixture.read_bytes()).hexdigest()==meta['fixture_sha256']
+          else:
+              r=requests.get(url,timeout=(20,120));r.raise_for_status()
+              raw=r.content
+              for enc in ('utf-8-sig','cp950'):
+                  try: t=raw.decode(enc);break
+                  except UnicodeDecodeError: continue
+              else: raise ValueError('Unknown source encoding')
+              reader=csv.DictReader(io.StringIO(t))
+              reader.fieldnames=[clean(x) for x in reader.fieldnames]
+              assert {'縣市','鄉鎮市區','地址','緯度','經度'}<=set(reader.fieldnames),reader.fieldnames
+              groups=defaultdict(list)
+              all_by_address=defaultdict(list)
+              for row in reader:
+                  c=clean(row['縣市']);d=clean(row['鄉鎮市區'])
+                  raw_addr=row['地址'] or ''
+                  a=clean(raw_addr)
+                  a=re.sub(r'^\d{3,6}(?=[\u3400-\u9fff])','',a)
+                  if c not in cities or not d:continue
+                  if not a.startswith(c):a=c+(a if a.startswith(d) else d+a)
+                  if not a.startswith(c+d) or not re.search(r'\d+號(?:之\d+)?$',a):continue
+                  if re.search(r'[、,及與]|[()（）]',a):continue
+                  try: lat=float(row['緯度']);lng=float(row['經度'])
+                  except (TypeError,ValueError):continue
+                  if not 20<lat<27 or not 117<lng<124:continue
+                  all_by_address[a].append(dict(city=c,district=d,official_address_raw=raw_addr,expected=a,reference_lat=lat,reference_lng=lng,facility=row.get('局名',''),postal_code=clean(row.get('六碼郵遞區號',''))))
+              for a,rs in all_by_address.items():
+                  if len({(x['reference_lat'],x['reference_lng']) for x in rs})!=1:continue
+                  groups[rs[0]['city']].append(rs[0])
+              for c in cities:groups[c].sort(key=lambda x:rank(x['expected']))
+              eligible=sum(map(len,groups.values()))
+              print('SOURCE_ELIGIBLE',eligible,'BY_CITY',json.dumps({c:len(groups[c]) for c in cities},ensure_ascii=False),flush=True)
+              assert eligible>=1000 and all(len(groups[c])>=5 for c in cities),'Insufficient distinct reference addresses; do not fabricate'
+              selected=[]
+              while len(selected)<1000:
+                  before=len(selected)
+                  for c in cities:
+                      if groups[c] and len(selected)<1000:selected.append(groups[c].pop(0))
+                  assert len(selected)>before
+              selected.sort(key=lambda x:rank('order|'+x['expected']))
+              cases=[]
+              for i,x in enumerate(selected):
+                  a=x['expected']; kind=i%5
+                  if kind==0:q=a; label='原始官方格式'
+                  elif kind==1:q=a.translate(str.maketrans('0123456789','０１２３４５６７８９')).replace('臺','台');label='全形數字與台臺'
+                  elif kind==2:q='地址：'+a;label='地址標籤'
+                  elif kind==3:q=a.replace(x['city']+x['district'],x['city']+' '+x['district']+' ',1);label='行政區內空白'
+                  else:q=a+' (營業據點)';label='括號備註'
+                  assert '\n' not in q and len(q)<=300
+                  cases.append(dict(id=i+1,raw=q,kind=label,split='reserved' if i%5==0 and (i//5)%5==0 or i%5!=0 and (i//5)%5==i%5 else 'development',**x))
+              assert len({x['expected'] for x in cases})==1000
+              assert len({x['raw'] for x in cases})==1000
+              fixture.write_text(json.dumps(cases,ensure_ascii=False,indent=2),encoding='utf-8')
+              meta=dict(source=source,download=url,source_sha256=hashlib.sha256(raw).hexdigest(),fixture_sha256=hashlib.sha256(fixture.read_bytes()).hexdigest(),total=1000,eligible=eligible,selection='Deterministic stratified unique public postal facilities, no Google output used',reference_limit='Official published address/coordinate reference, not field surveyed; building only; synthetic input changes')
+              (root/'source.json').write_text(json.dumps(meta,ensure_ascii=False,indent=2),encoding='utf-8')
+          assert len(cases)==1000 and len({x['expected'] for x in cases})==1000
+          print('FROZEN_TRUTH',json.dumps(dict(total=len(cases),cities=dict(Counter(x['city'] for x in cases)),kinds=dict(Counter(x['kind'] for x in cases)),splits=dict(Counter(x['split'] for x in cases)),source=meta),ensure_ascii=False),flush=True)
+          with (root/'input.csv').open('w',encoding='utf-8-sig',newline='') as f:
+              w=csv.writer(f);w.writerow(['地址']);w.writerows([[x['raw']] for x in cases])
+          with (root/'reference.csv').open('w',encoding='utf-8-sig',newline='') as f:
+              w=csv.writer(f);w.writerow(['ID','輸入地址','官方地址','參考緯度','參考經度','類型','分組']);w.writerows([[x['id'],x['raw'],x['expected'],x['reference_lat'],x['reference_lng'],x['kind'],x['split']] for x in cases])
+          PY
+      - name: Persist the frozen reference on test branch before lookup
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add tests/fixtures/address-truth-v1
+          if ! git diff --cached --quiet; then
+            git commit -m 'Freeze 1000 independent official postal reference answers before Google lookup'
+            git push origin HEAD:test/address-truth-1000
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frozen-official-reference-1000
+          path: tests/fixtures/address-truth-v1/
+          retention-days: 30
+      - run: python -m playwright install --with-deps chromium
+      - name: Query the actual deployed ADDRESS page and score independently
+        run: |
+          python -u - <<'PY'
+          import csv,io,json,re,math,time,unicodedata
+          from pathlib import Path
+          from collections import Counter,defaultdict
+          from playwright.sync_api import sync_playwright
+          root=Path('tests/fixtures/address-truth-v1')
+          cases=json.loads((root/'cases.json').read_text())
+          out=Path('truth-evidence');out.mkdir(exist_ok=True)
+          def canon(s):
+              s=re.sub(r'\s+','',unicodedata.normalize('NFKC',s or '')).replace('台','臺')
+              s=re.sub(r'^\d{3,6}(?=[\u3400-\u9fff])','',s)
+              s=re.sub(r'^臺灣','',s)
+              s=re.sub(r'^\d{3,6}(?=[\u3400-\u9fff])','',s)
+              s=re.sub(r'臺灣$','',s)
+              s=re.sub(r'([1-9])段',lambda m:'一二三四五六七八九'[int(m[1])-1]+'段',s)
+              s=re.sub(r'(\d+)[-之](\d+)號$',r'\1號之\2',s)
+              return s
+          def road_core(s,c,d):
+              s=canon(s)
+              if not s.startswith(c+d):return None
+              body=s[len(c+d):]
+              # Ignore village only before explicit named street; do not strip rural village/locality references.
+              body=re.sub(r'^[\u3400-\u9fff]{1,5}[村里](?:\d+鄰)?(?=[\u3400-\u9fff]+(?:路|街|大道))','',body)
+              return body if re.fullmatch(r'.+(?:路|街|大道).*\d+號(?:之\d+)?',body) else None
+          def distance(lat,lng,lat2,lng2):
+              p1,p2=map(math.radians,(lat,lat2));dp=p2-p1;dl=math.radians(lng2-lng)
+              a=math.sin(dp/2)**2+math.cos(p1)*math.cos(p2)*math.sin(dl/2)**2
+              return 6371008.8*2*math.asin(math.sqrt(min(1,max(0,a))))
+          start=time.monotonic()
+          with sync_playwright() as p:
+              browser=p.chromium.launch(headless=True)
+              context=browser.new_context(accept_downloads=True)
+              page=context.new_page()
+              page.goto('https://lab-google.github.io/Address/google-batch/',wait_until='domcontentloaded',timeout=90000)
+              page.locator('#addresses').fill('\n'.join(c['raw'] for c in cases))
+              assert page.locator('#count').inner_text().replace(',','').startswith('1000')
+              page.locator('#submit').click(timeout=90000)
+              last=''
+              deadline=time.monotonic()+47*60
+              while time.monotonic()<deadline:
+                  if page.locator('#results').is_visible():break
+                  status=page.locator('#status').inner_text()
+                  if status!=last:print('STATUS',status,flush=True);last=status
+                  if not page.locator('#submit').is_disabled() and not page.evaluate("JSON.parse(sessionStorage.getItem('addressJob') || 'null')?.run"):
+                      raise RuntimeError('Submission failed: '+status)
+                  page.wait_for_timeout(10000)
+              else:raise RuntimeError('Result timed out')
+              with page.expect_download(timeout=30000) as dl:page.locator('#csv').click()
+              rows=list(csv.reader(io.StringIO(dl.value.path().read_text(encoding='utf-8-sig'),newline='')))
+              assert rows[0]==['地址','正規化後地址','緯度','經度']
+              assert len(rows)==1001 and [r[0] for r in rows[1:]]==[c['raw'] for c in cases]
+              notes=page.locator('#rows tr').evaluate_all("rs=>rs.map(r=>r.querySelector('.row-note')?.textContent||'')")
+              assert len(notes)==1000
+              page.screenshot(path=str(out/'result.png'))
+              browser.close()
+          records=[]
+          for c,r,n in zip(cases,rows[1:],notes):
+              a=r[1]
+              exact=bool(a) and canon(a)==canon(c['expected'])
+              core1=road_core(c['expected'],c['city'],c['district'])
+              core2=road_core(a,c['city'],c['district'])
+              equivalent=bool(exact or (core1 and core2 and core1==core2))
+              dist=None
+              try:
+                  lat,lng=float(r[2]),float(r[3])
+                  if math.isfinite(lat) and math.isfinite(lng) and -90<=lat<=90 and -180<=lng<=180:
+                      dist=distance(c['reference_lat'],c['reference_lng'],lat,lng)
+              except (ValueError,TypeError):pass
+              if not a:verdict='未取得地址'
+              elif equivalent and dist is not None and dist<=50:verdict='地址相符且50m內'
+              elif equivalent:verdict='地址相符但座標未達50m'
+              elif dist is not None and dist<=50:verdict='座標接近但文字待複核'
+              else:verdict='未能證實相符'
+              records.append(dict(**c,google_address=a,google_lat=r[2],google_lng=r[3],diagnostic=n,exact=exact,address_equivalent=equivalent,distance_m=round(dist,2) if dist is not None else None,verdict=verdict))
+          def report(rs):
+              n=len(rs)
+              d=dict(total=n,returned=sum(bool(x['google_address']) for x in rs),strict_text_match=sum(x['exact'] for x in rs),equivalent_building_address=sum(x['address_equivalent'] for x in rs),within_50m=sum(x['distance_m'] is not None and x['distance_m']<=50 for x in rs),within_100m=sum(x['distance_m'] is not None and x['distance_m']<=100 for x in rs),within_200m=sum(x['distance_m'] is not None and x['distance_m']<=200 for x in rs),joint_50m=sum(x['verdict']=='地址相符且50m內' for x in rs),verdicts=dict(Counter(x['verdict'] for x in rs)))
+              return d
+          summary=dict(overall=report(records),by_kind={k:report([x for x in records if x['kind']==k]) for k in sorted({x['kind'] for x in records})},by_split={k:report([x for x in records if x['split']==k]) for k in sorted({x['split'] for x in records})},seconds=round(time.monotonic()-start,1),reference='official postal facility reference, not survey-grade ground truth; 50m is a comparison threshold, not proof of correct door')
+          (out/'summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding='utf-8')
+          fields=list(records[0])
+          for name,rs in [('all-1000.csv',records),('review-or-failure.csv',[x for x in records if x['verdict']!='地址相符且50m內'])]:
+              with (out/name).open('w',encoding='utf-8-sig',newline='') as f:
+                  w=csv.DictWriter(f,fieldnames=fields);w.writeheader();w.writerows(rs)
+          print('TRUTH_BENCHMARK_RESULT',json.dumps(summary,ensure_ascii=False),flush=True)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: address-truth-benchmark-results
+          path: truth-evidence/
+          retention-days: 30
+          if-no-files-found: warn
