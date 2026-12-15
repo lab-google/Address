@@ -140,11 +140,12 @@ def fallback_queries(address):
     # Remove only trailing annotation after a numbered doorway, not street names.
     note=re.fullmatch(r"(.+?號(?:之"+_NUMBER+r")?)(?:\s*[^()]*樓[^()]*)?\s*(?:\([^()]*\)\s*)+",text)
     cleaned=text
+    floor_number=r"[0-9零〇一二兩三四五六七八九十百千壹貳參肆伍陸柒捌玖拾佰仟]+" 
     if note:
         cleaned=re.sub(r"(?:\s*\([^()]*\))+\s*$","",text).strip()
     # Remove a floor/unit suffix after a complete door, keeping the actual door.
     # Do not choose one of several separate door numbers.
-    door=re.fullmatch(r"(.+?號(?:之"+_NUMBER+r")?)\s*(?:地下|B)?\s*"+_NUMBER+r"(?:\s*[、,及與至~-]\s*"+_NUMBER+r")*\s*(?:樓|[fF])(?:\s*(?:之|-)\s*"+_NUMBER+r")?(?:\s*"+_NUMBER+r"室)?",cleaned)
+    door=re.fullmatch(r"(.+?號(?:之"+_NUMBER+r")?)\s*(?:地下|B)?\s*"+floor_number+r"(?:\s*[、,及與至~-]\s*"+floor_number+r")*\s*(?:樓|[fF])(?:\s*(?:之|-)\s*"+floor_number+r")?(?:\s*"+floor_number+r"室)?",cleaned)
     if door:
         cleaned=door[1]
     # Strip a duplicated county/city prefix or an intervening postal code only
