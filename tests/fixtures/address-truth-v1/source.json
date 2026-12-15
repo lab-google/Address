@@ -1,0 +1,10 @@
+{
+  "source": "https://data.gov.tw/dataset/5950",
+  "download": "https://www.post.gov.tw/post/internet/Templates/getOpenDataFile.jsp?vkey=B484EB27-B3F0-4D02-8F62-047D20C64078",
+  "source_sha256": "f561cb13dd72e183bcf2b7892b960a02c29b422aeb61f2f4eb1c8cb0d4648fa3",
+  "fixture_sha256": "bc18e8901dc92cc8b0c10583827b69402f14cd39f28d3ff121c901f97d0aab40",
+  "total": 1000,
+  "eligible": 1038,
+  "selection": "Deterministic stratified unique public postal facilities, no Google output used",
+  "reference_limit": "Official published address/coordinate reference, not field surveyed; building only; synthetic input changes"
+}
