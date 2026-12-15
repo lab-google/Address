@@ -57,8 +57,9 @@ def query():
     started=stamp(); events=[]
     for j in range(start,end):
         if stop: break
+        details={}
         try:
-            row,status,candidates=lookup(rows[j])
+            row,status,candidates=lookup(rows[j],details=details)
             candidate_count=len(candidates)
             errors=errors+1 if status=="network_error" or status.startswith("http_5") else 0
             if errors>=3: stop="network"
@@ -68,7 +69,7 @@ def query():
             candidate_count=0
             stop="schema" if "Unexpected response" in str(e) else "access"
         outcomes[status]+=1
-        results.append({"idx":j,"row":row,"status":status,"candidate_count":candidate_count,"candidates":candidates})
+        results.append({"idx":j,"row":row,"status":status,"candidate_count":candidate_count,"candidates":candidates,"search_query":details.get("search_query",rows[j]),"attempts":details.get("attempts",1)})
         if len(results)%10==0 or j+1==end or stop:
             event={"at":stamp(),"processed":len(results),"total":end-start,"outcomes":dict(outcomes)}
             events.append(event)
@@ -92,7 +93,7 @@ def merge():
             i=r["idx"]
             if i in seen or not 0<=i<len(rows) or r["row"][0]!=addresses[i] or len(r["row"])!=4: raise ValueError("Invalid shard")
             seen.add(i); rows[i]=r["row"]; matched+=r["status"]=="matched"
-            diagnostics[i]={"status":r["status"],"candidate_count":r.get("candidate_count",0),"candidates":r.get("candidates",[])}
+            diagnostics[i]={"status":r["status"],"candidate_count":r.get("candidate_count",0),"candidates":r.get("candidates",[]),"search_query":r.get("search_query",addresses[i]),"attempts":r.get("attempts",1)}
     result={"id":id,"total":len(rows),"finished":len(seen),"matched":matched,"stop":stopped,"rows":rows,"diagnostics":diagnostics,"worker_logs":worker_logs,"merged_at":stamp()}
     content=json.dumps(seal(key,id,result),separators=(",",":")).encode()
     Path("merged.json").write_bytes(content)
