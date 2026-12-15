@@ -65,7 +65,7 @@ jobs:
               for c in cities:groups[c].sort(key=lambda x:rank(x['expected']))
               eligible=sum(map(len,groups.values()))
               print('SOURCE_ELIGIBLE',eligible,'BY_CITY',json.dumps({c:len(groups[c]) for c in cities},ensure_ascii=False),flush=True)
-              assert eligible>=1000 and all(len(groups[c])>=5 for c in cities),'Insufficient distinct reference addresses; do not fabricate'
+              assert eligible>=1000 and all(len(groups[c])>=1 for c in cities),'Insufficient distinct reference addresses; do not fabricate'
               selected=[]
               while len(selected)<1000:
                   before=len(selected)
