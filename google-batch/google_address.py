@@ -93,7 +93,7 @@ def taiwan_components(address):
     return text,floor
 
 
-def lookup(address, lang="zh-TW", region=None):
+def lookup_once(address, lang="zh-TW", region=None):
     row=[address,None,None,None]
     if not address.strip():
         return row,"empty",[]
@@ -129,6 +129,47 @@ def lookup(address, lang="zh-TW", region=None):
     if candidates:
         row[1:]=candidates[0]
         return row,"matched",candidates
+    return row,"not_found",[]
+
+
+def fallback_queries(address):
+    """Alternative search strings only; never change Google output or door digits."""
+    text=unicodedata.normalize("NFKC",address).strip()
+    if not _TW_PREFIX.match(text):
+        return []
+    # Remove only trailing annotation after a numbered doorway, not street names.
+    note=re.fullmatch(r"(.+?號(?:之"+_NUMBER+r")?)(?:\s*[^()]*樓[^()]*)?\s*(?:\([^()]*\)\s*)+",text)
+    cleaned=text
+    if note:
+        cleaned=re.sub(r"(?:\s*\([^()]*\))+\s*$","",text).strip()
+    # Remove a floor/unit suffix after a complete door, keeping the actual door.
+    # Do not choose one of several separate door numbers.
+    door=re.fullmatch(r"(.+?號(?:之"+_NUMBER+r")?)\s*(?:地下|B)?\s*"+_NUMBER+r"(?:\s*[、,及與至~-]\s*"+_NUMBER+r")*\s*(?:樓|[fF])(?:\s*(?:之|-)\s*"+_NUMBER+r")?(?:\s*"+_NUMBER+r"室)?",cleaned)
+    if door:
+        cleaned=door[1]
+    # Strip a duplicated county/city prefix or an intervening postal code only
+    # when the identical named administrative prefix is repeated.
+    cleaned=re.sub(r"^([\u4e00-\u9fff]{2,3}[縣市][\u4e00-\u9fff]{1,4}?[區鄉鎮市])(?:\d{3,6}\s*)?\1",r"\1",cleaned)
+    cleaned=re.sub(r"^([\u4e00-\u9fff]{2,3}[縣市])([\u4e00-\u9fff]{1,4}?[區鄉鎮市])\d{3,6}\s*\2",r"\1\2",cleaned)
+    # The fallback is a less specific building search, not a correction.
+    # Keep compound door numbers intact.
+    variants=[cleaned]
+    variants.append(re.sub(r"(?<=[0-9])-(?=[0-9]+號)", "之", cleaned))
+    return list(dict.fromkeys(q for q in variants if q and q!=address))
+
+def lookup(address, lang="zh-TW", region=None):
+    row,status,candidates=lookup_once(address,lang,region)
+    if status!="not_found":
+        return row,status,candidates
+    # Only a successfully decoded empty response permits a different search.
+    # Never repeat HTTP 400 or any access denial; preserve existing safeguards.
+    for query in fallback_queries(address)[:2]:
+        time.sleep(2)
+        alt,alt_status,candidates=lookup_once(query,lang,region)
+        if candidates:
+            return [address,*alt[1:]],"matched",candidates
+        if alt_status!="not_found":
+            return row,alt_status,[]
     return row,"not_found",[]
 
 def read_rows(path):
