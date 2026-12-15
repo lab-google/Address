@@ -157,14 +157,18 @@ def fallback_queries(address):
     variants.append(re.sub(r"(?<=[0-9])-(?=[0-9]+號)", "之", cleaned))
     return list(dict.fromkeys(q for q in variants if q and q!=address))
 
-def lookup(address, lang="zh-TW", region=None):
+def lookup(address, lang="zh-TW", region=None, details=None):
     row,status,candidates=lookup_once(address,lang,region)
+    if details is not None:
+        details.update(search_query=address, attempts=1)
     if status!="not_found":
         return row,status,candidates
     # Only a successfully decoded empty response permits a different search.
     # Never repeat HTTP 400 or any access denial; preserve existing safeguards.
     for query in fallback_queries(address)[:2]:
         time.sleep(2)
+        if details is not None:
+            details.update(search_query=query, attempts=details["attempts"]+1)
         alt,alt_status,candidates=lookup_once(query,lang,region)
         if candidates:
             return [address,*alt[1:]],"matched",candidates
